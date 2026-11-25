@@ -33,6 +33,9 @@ final class AppModel {
     var toast: String?
 
     @ObservationIgnored private let scanner = UsageScanner()
+    /// Each transcript's main project, so a session sitting in home still
+    /// shows the project it's working on.
+    private var mainProjects: [String: String] = [:]
     @ObservationIgnored private var contextCache: [String: (modified: Date, reading: ContextReading?, cwd: String?, title: String?)] = [:]
     @ObservationIgnored private var warned: Set<String> = []
     @ObservationIgnored private var planWarned: Set<String> = []
@@ -161,8 +164,11 @@ final class AppModel {
 
     static let otherSeries = "Other"
 
-    /// The last 7 days grouped by project: the week's top three projects by
-    /// name, everything else folded into "Other".
+    /// Projects the usage chart can color; the rest fold into "Other".
+    static let chartSeriesLimit = 7
+
+    /// The last 7 days grouped by project: the week's top projects by name,
+    /// everything else folded into "Other".
     var weekByProject: (series: [ProjectUsage], days: [ProjectDay]) {
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
@@ -178,23 +184,28 @@ final class AppModel {
             }
         }
         let ranked = weekly.sorted { $0.value.total > $1.value.total }
-        let top = ranked.prefix(3).map(\.key)
-        var series = ranked.prefix(3).map { ProjectUsage(path: $0.key, totals: $0.value) }
+        let top = ranked.prefix(Self.chartSeriesLimit).map(\.key)
+        var series = ranked.prefix(Self.chartSeriesLimit).map { ProjectUsage(path: $0.key, totals: $0.value) }
         var other = TokenTotals()
-        ranked.dropFirst(3).forEach { other.add($0.value) }
+        ranked.dropFirst(Self.chartSeriesLimit).forEach { other.add($0.value) }
         if other.total > 0 { series.append(ProjectUsage(path: Self.otherSeries, totals: other)) }
 
+        // Every bar stacks in the legend's order (biggest project at the
+        // bottom, Other on top); dictionary order would reshuffle them.
         var segments: [ProjectDay] = []
         for date in dates {
-            var rest = 0
-            for (project, totals) in perDay[date] ?? [:] {
-                if top.contains(project) {
-                    segments.append(ProjectDay(date: date, series: project, tokens: totals.total))
-                } else {
-                    rest += totals.total
-                }
+            let day = perDay[date] ?? [:]
+            var stacked = 0
+            for project in top {
+                guard let totals = day[project], totals.total > 0 else { continue }
+                segments.append(ProjectDay(date: date, series: project, start: stacked, tokens: totals.total, cost: totals.cost))
+                stacked += totals.total
             }
-            if rest > 0 { segments.append(ProjectDay(date: date, series: Self.otherSeries, tokens: rest)) }
+            var rest = TokenTotals()
+            day.filter { !top.contains($0.key) }.values.forEach { rest.add($0) }
+            if rest.total > 0 {
+                segments.append(ProjectDay(date: date, series: Self.otherSeries, start: stacked, tokens: rest.total, cost: rest.cost))
+            }
         }
         return (series, segments)
     }
@@ -278,6 +289,10 @@ final class AppModel {
                     if let t = title, !userNamed { session.name = t }
                 }
             }
+            if !Project.isProject(Project.root(of: session.projectPath)),
+               let path = session.transcriptURL?.path, let main = mainProjects[path] {
+                session.projectPath = main
+            }
             found.append(session)
         }
 
@@ -307,6 +322,7 @@ final class AppModel {
         guard !isScanning else { return }
         isScanning = true
         days = await scanner.scan()
+        mainProjects = await scanner.mainProjects()
         isScanning = false
     }
 
@@ -498,7 +514,8 @@ final class AppModel {
     }
 
     func resumeCommand(for session: LiveSession) -> String {
-        let dir = "'" + session.projectPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        // Claude Code finds a session's transcript from the folder it started in.
+        let dir = "'" + session.launchCwd.replacingOccurrences(of: "'", with: "'\\''") + "'"
         return "cd \(dir) && claude --resume \(session.id)"
     }
 

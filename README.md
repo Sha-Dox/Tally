@@ -27,9 +27,8 @@ closed. You can rerun it any time from *Settings → General → Run Setup…*.
 
 Download `Tally-<version>.zip` from
 [Releases](https://github.com/Sha-Dox/Tally/releases), unzip it and move
-`Tally.app` to Applications. The build isn't notarized, so the first time,
-right-click Tally and choose **Open**, or run
-`xattr -dr com.apple.quarantine /Applications/Tally.app`.
+`Tally.app` to Applications. The build isn't notarized yet, so macOS asks
+you to confirm the first time you open it.
 </details>
 
 ## Features

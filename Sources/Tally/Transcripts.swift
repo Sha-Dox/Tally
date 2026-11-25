@@ -27,6 +27,13 @@ private struct TranscriptLine: Decodable {
         var output_tokens: Int?
         var cache_read_input_tokens: Int?
         var cache_creation_input_tokens: Int?
+        var cache_creation: CacheCreation?
+        var speed: String?
+    }
+
+    struct CacheCreation: Decodable {
+        var ephemeral_5m_input_tokens: Int?
+        var ephemeral_1h_input_tokens: Int?
     }
 
     init(from decoder: Decoder) throws {
@@ -43,13 +50,27 @@ private struct TranscriptLine: Decodable {
 
     var totals: TokenTotals? {
         guard type == "assistant", let u = message?.usage, message?.model != "<synthetic>" else { return nil }
-        return TokenTotals(
+        var t = TokenTotals(
             input: u.input_tokens ?? 0,
             output: u.output_tokens ?? 0,
             cacheRead: u.cache_read_input_tokens ?? 0,
             cacheWrite: u.cache_creation_input_tokens ?? 0,
             messages: 1
         )
+        if let model = message?.model,
+           let price = APIPrice.forModel(model, promptTokens: t.input + t.cacheRead + t.cacheWrite) {
+            // Writes without a lifetime split are 5-minute ones.
+            let longWrites = u.cache_creation?.ephemeral_1h_input_tokens ?? 0
+            let shortWrites = t.cacheWrite - longWrites
+            let dollars = Double(t.input) * price.input
+                + Double(t.output) * price.output
+                + Double(t.cacheRead) * price.cacheRead
+                + Double(shortWrites) * price.input * 1.25
+                + Double(longWrites) * price.input * 2
+            // Fast mode is billed at twice the standard rates.
+            t.cost = dollars / 1_000_000 * (u.speed == "fast" ? 2 : 1)
+        }
+        return t
     }
 }
 
@@ -156,10 +177,20 @@ actor UsageScanner {
         var offset: UInt64
         var recentIDs: [String]
         var cwd: String?
+        /// Tokens per project folder, to find the session's main project.
+        var projectTokens: [String: Int] = [:]
+        var title: String?
+        /// A title the user set (/rename) beats Claude's generated one.
+        var titleIsGenerated = true
     }
 
+    /// Usage from turns outside any project (in home, Claude Code's own
+    /// files or scratch space) is kept under this key per transcript and
+    /// credited to that session's main project when read.
+    private static let sessionPrefix = "session:"
+
     private struct Cache: Codable {
-        var version = 2
+        var version = 4
         var files: [String: FileState] = [:]
         var days: [String: [String: TokenTotals]] = [:]
     }
@@ -197,7 +228,32 @@ actor UsageScanner {
         if changed, let data = try? JSONEncoder().encode(cache) {
             try? data.write(to: cacheURL, options: .atomic)
         }
-        return cache.days
+        return resolvedDays()
+    }
+
+    /// Each transcript's main project: the project folder it spent the most
+    /// tokens in, keyed by transcript path.
+    func mainProjects() -> [String: String] {
+        cache.files.compactMapValues { $0.projectTokens.max { $0.value < $1.value }?.key }
+    }
+
+    /// Credits each session's out-of-project usage to the project it spent
+    /// the most tokens in, else to its Claude Code title, else to home.
+    private func resolvedDays() -> [String: [String: TokenTotals]] {
+        var owner: [String: String] = [:]
+        for (path, state) in cache.files {
+            let main = state.projectTokens.max { $0.value < $1.value }?.key
+            let title = state.title?.replacingOccurrences(of: "/", with: "∕")
+            owner[Self.sessionPrefix + path] = main ?? title ?? NSHomeDirectory()
+        }
+        return cache.days.mapValues { projects in
+            var merged: [String: TokenTotals] = [:]
+            for (key, totals) in projects {
+                let project = key.hasPrefix(Self.sessionPrefix) ? owner[key] ?? NSHomeDirectory() : key
+                merged[project, default: TokenTotals()].add(totals)
+            }
+            return merged
+        }
     }
 
     func dayKey(_ date: Date) -> String { dayFormatter.string(from: date) }
@@ -216,6 +272,11 @@ actor UsageScanner {
         defer { try? handle.close() }
         try? handle.seek(toOffset: state.offset)
 
+        // A subagent's transcript (<session>/subagents/agent-*.jsonl) counts
+        // toward its parent session.
+        let sessionKey = url.deletingLastPathComponent().lastPathComponent == "subagents"
+            ? url.deletingLastPathComponent().deletingLastPathComponent().path + ".jsonl"
+            : key
         var pending = Data()
         let decoder = JSONDecoder()
         while let chunk = try? handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
@@ -223,6 +284,15 @@ actor UsageScanner {
             guard let lastNewline = pending.lastIndex(of: 0x0A) else { continue }
             let complete = pending[pending.startIndex...lastNewline]
             for raw in complete.split(separator: 0x0A) {
+                let isCustom = raw.range(of: customTitleMarker) != nil
+                if isCustom || raw.range(of: aiTitleMarker) != nil,
+                   let object = try? JSONSerialization.jsonObject(with: Data(raw)) as? [String: Any],
+                   let title = (isCustom ? object["customTitle"] : object["aiTitle"]) as? String, !title.isEmpty,
+                   isCustom || state.titleIsGenerated {
+                    state.title = title
+                    state.titleIsGenerated = !isCustom
+                    continue
+                }
                 guard raw.range(of: assistantMarker) != nil, raw.range(of: usageMarker) != nil,
                       let line = try? decoder.decode(TranscriptLine.self, from: Data(raw)),
                       let totals = line.totals else { continue }
@@ -232,7 +302,14 @@ actor UsageScanner {
                     if state.recentIDs.count > 64 { state.recentIDs.removeFirst(state.recentIDs.count - 64) }
                 }
                 if let cwd = line.cwd { state.cwd = cwd }
-                let project = line.cwd ?? state.cwd ?? url.deletingLastPathComponent().lastPathComponent
+                let root = Project.root(of: line.cwd ?? state.cwd ?? NSHomeDirectory())
+                let project: String
+                if Project.isProject(root) {
+                    project = root
+                    state.projectTokens[root, default: 0] += totals.total
+                } else {
+                    project = Self.sessionPrefix + sessionKey
+                }
                 let day = dayKey(Timestamps.parse(line.timestamp) ?? .now)
                 cache.days[day, default: [:]][project, default: TokenTotals()].add(totals)
             }

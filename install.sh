@@ -23,8 +23,6 @@ pkill -x Tally 2>/dev/null || true
 mkdir -p "$DEST"
 rm -rf "$DEST/Tally.app"
 mv "$tmp/Tally.app" "$DEST/"
-# The build isn't notarized, so clear the download quarantine flag.
-xattr -dr com.apple.quarantine "$DEST/Tally.app" 2>/dev/null || true
 
 open "$DEST/Tally.app"
 echo "Tally is installed in $DEST and running. Look for it in your menu bar."

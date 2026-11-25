@@ -242,7 +242,29 @@ private struct SessionsSection: View {
     @Environment(AppModel.self) private var model
     /// Height of the list up to the bottom of the 4th row.
     @State private var fourRowsHeight: CGFloat = 0
+    /// Where each row starts and the scrolled list's visible bottom, both in
+    /// the list's own coordinates, to count the sessions still out of sight.
+    @State private var rowTops: [String: CGFloat] = [:]
+    @State private var visibleBottom: CGFloat = 0
     private let visibleRows = 4
+
+    /// Sessions whose rows start below the visible part of the list.
+    private var hiddenBelow: [String] {
+        model.sessions.map(\.id).filter { (rowTops[$0] ?? 0) > visibleBottom - 8 }
+    }
+
+    private func moreButton(count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("\(count) more", systemImage: "chevron.down")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 4)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.small)
+        .help("Scroll to see the other sessions")
+        .padding(.bottom, 8)
+        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+    }
 
     var body: some View {
         SectionCard("Sessions", contentPadding: 0) {
@@ -258,11 +280,25 @@ private struct SessionsSection: View {
                 // Show four rows and scroll the rest. A ScrollView has no
                 // height of its own in a menu bar window, so it's set from
                 // where the 4th row ends.
-                ScrollView {
-                    rows
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        rows
+                    }
+                    .scrollIndicators(.visible)
+                    .frame(height: max(fourRowsHeight + 12, 120))
+                    .clipped()
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.maxY } action: { _, maxY in
+                        visibleBottom = maxY
+                    }
+                    .overlay(alignment: .bottom) {
+                        if let next = hiddenBelow.first {
+                            moreButton(count: hiddenBelow.count) {
+                                withAnimation(.smooth) { proxy.scrollTo(next, anchor: .bottom) }
+                            }
+                        }
+                    }
+                    .animation(.smooth(duration: 0.2), value: hiddenBelow.count)
                 }
-                .scrollIndicators(.visible)
-                .frame(height: max(fourRowsHeight + 12, 120))
             } else {
                 rows
             }
@@ -276,8 +312,10 @@ extension SessionsSection {
             ForEach(Array(model.sessions.enumerated()), id: \.element.id) { index, session in
                 if index > 0 { Divider().padding(.vertical, 10) }
                 SessionRow(session: session)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sessionList")).maxY } action: { maxY in
-                        if index == visibleRows - 1 { fourRowsHeight = maxY }
+                    .id(session.id)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sessionList")) } action: { frame in
+                        if index == visibleRows - 1 { fourRowsHeight = frame.maxY }
+                        rowTops[session.id] = frame.minY
                     }
             }
         }
@@ -292,11 +330,12 @@ private struct TodaySection: View {
     @State private var selected: String?
     @State private var hoverDate: Date?
 
-    /// Validated categorical slots (blue, orange, aqua) per mode; "Other" is neutral.
+    /// Validated categorical slots in fixed order (blue, orange, aqua, yellow,
+    /// magenta, green, violet), stepped per mode; "Other" is neutral.
     private var palette: [Color] {
         colorScheme == .dark
-            ? [Color(hex: 0x3987e5), Color(hex: 0xd95926), Color(hex: 0x199e70)]
-            : [Color(hex: 0x2a78d6), Color(hex: 0xeb6834), Color(hex: 0x1baf7a)]
+            ? [0x3987e5, 0xd95926, 0x199e70, 0xc98500, 0xd55181, 0x008300, 0x9085e9].map { Color(hex: $0) }
+            : [0x2a78d6, 0xeb6834, 0x1baf7a, 0xeda100, 0xe87ba4, 0x008300, 0x6250d6].map { Color(hex: $0) }
     }
 
     private func color(for series: String, in all: [ProjectUsage]) -> Color {
@@ -321,9 +360,15 @@ private struct TodaySection: View {
         } content: {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(selected.map { "\(seriesName($0)) today" } ?? "Today")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text(selected.map { "\(seriesName($0)) today" } ?? "Today")
+                        Spacer()
+                        Text("\(Format.cost(today.cost)) at API prices")
+                            .monospacedDigit()
+                            .help("What today's tokens would cost on the Anthropic API. Your plan isn't billed per token.")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
                         Stat(value: Format.tokens(today.total), label: "tokens")
                         Stat(value: Format.tokens(today.output), label: "output")
@@ -340,6 +385,10 @@ private struct TodaySection: View {
                             legendRow(p, color: color(for: p.path, in: week.series))
                         }
                     }
+                    Text("Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -358,7 +407,8 @@ private struct TodaySection: View {
             ForEach(week.days) { d in
                 BarMark(
                     x: .value("Day", d.date, unit: .day),
-                    y: .value("Tokens", d.tokens)
+                    yStart: .value("Tokens", d.start),
+                    yEnd: .value("Tokens", d.start + d.tokens)
                 )
                 .foregroundStyle(by: .value("Project", d.series))
                 .opacity(selected == nil || selected == d.series ? 1 : 0.2)
@@ -389,22 +439,23 @@ private struct TodaySection: View {
     private func tooltip(for date: Date, in week: (series: [ProjectUsage], days: [ProjectDay])) -> some View {
         let segments = week.days.filter { $0.date == date }.sorted { $0.tokens > $1.tokens }
         let total = segments.reduce(0) { $0 + $1.tokens }
+        let cost = segments.reduce(0) { $0 + $1.cost }
         return VStack(alignment: .leading, spacing: 3) {
             Text(date.formatted(.dateTime.weekday(.wide).month().day()))
                 .font(.caption.weight(.semibold))
-            Text("\(Format.tokens(total)) tokens").font(.caption).foregroundStyle(.secondary)
+            Text("\(Format.tokens(total)) tokens · \(Format.cost(cost))").font(.caption).foregroundStyle(.secondary)
             ForEach(segments) { s in
                 HStack(spacing: 5) {
                     Circle().fill(color(for: s.series, in: week.series)).frame(width: 6, height: 6)
                     Text(seriesName(s.series)).lineLimit(1)
                     Spacer(minLength: 8)
-                    Text(Format.tokens(s.tokens)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(Format.cost(s.cost)).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .font(.caption)
             }
         }
         .padding(8)
-        .frame(width: 170)
+        .frame(width: 190)
         .glassEffect(.regular, in: .rect(cornerRadius: 10))
     }
 
@@ -418,7 +469,7 @@ private struct TodaySection: View {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
                 Text(seriesName(p.path)).lineLimit(1)
                 Spacer()
-                Text("\(Format.tokens(p.totals.total)) this week")
+                Text("\(Format.tokens(p.totals.total)) · \(Format.cost(p.totals.cost)) this week")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }

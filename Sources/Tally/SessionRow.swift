@@ -26,11 +26,13 @@ struct SessionRow: View {
                 Text(session.projectName)
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
-                Text(session.name)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if session.hasProject {
+                    Text(session.name)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer(minLength: 4)
                 Text(statusText)
                     .font(.caption.weight(.medium))
@@ -63,6 +65,9 @@ struct SessionRow: View {
             }
 
             if composing {
+                // Own container so the scroll view clips the field's glass;
+                // in the window's shared container it draws over everything.
+                GlassEffectContainer(spacing: 0) {
                 HStack(spacing: 6) {
                     TextField("Message \(session.name)", text: $message)
                         .textFieldStyle(.plain)
@@ -75,12 +80,15 @@ struct SessionRow: View {
                         .buttonStyle(.glassProminent)
                         .disabled(message.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+                }
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .onAppear { fieldFocused = true }
                 .onExitCommand { composing = false }
             }
         }
         .animation(.smooth(duration: 0.25), value: composing)
+        // Closing the menu closes the message field; the draft is kept.
+        .onDisappear { composing = false }
         .contextMenu { menuItems }
         .confirmationDialog("End \(session.name)?", isPresented: $confirmingEnd) {
             Button("End Session", role: .destructive) { model.end(session) }
