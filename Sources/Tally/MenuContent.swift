@@ -1,23 +1,82 @@
 import Charts
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MenuContent: View {
     @Environment(AppModel.self) private var model
     @AppStorage(SettingsKey.showPlan) private var showPlan = true
+    private var panel = PanelPreferences()
+    @State private var middleHeight: CGFloat?
+    @State private var headerHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
+    @State private var screenHeight: CGFloat?
+
+    private var heightLimit: CGFloat {
+        min(CGFloat(panel.height.rawValue), screenHeight ?? .infinity)
+    }
+
+    /// What's left for the scrolling middle once the header and footer fit.
+    private var scrollLimit: CGFloat {
+        max(120, heightLimit - headerHeight - footerHeight)
+    }
+
+    // ImageRenderer can't draw AppKit-backed scroll views or drag and drop.
+    // Render the same stack directly in the developer snapshot instead.
+    var rendersSnapshot = false
+
+    /// Everything between the header and the footer.
+    private var middle: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            UpdateBanner()
+            BudgetBanner()
+            if panel.contextBanner && !model.overThreshold.isEmpty { WarningBanner() }
+            if showPlan { PlanSection() }
+            if panel.sessionRows > 0 { SessionsSection(visibleRows: panel.sessionRows) }
+            if panel.usage != .hidden {
+                TodaySection(expanded: panel.usage == .detailed).id(panel.usage)
+            }
+        }
+    }
 
     var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            VStack(alignment: .leading, spacing: 14) {
-                Header()
-                UpdateBanner()
-                BudgetBanner()
-                if !model.overThreshold.isEmpty { WarningBanner() }
-                if showPlan { PlanSection() }
-                SessionsSection()
-                TodaySection()
-                Footer()
+        if rendersSnapshot {
+            GlassEffectContainer(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Header()
+                    middle
+                    Footer()
+                }
+                .padding(14)
             }
-            .padding(14)
+            .frame(width: 368)
+            .environment(\.rendersMenuSnapshot, true)
+        } else {
+            livePanel
+        }
+    }
+
+    /// The header and footer stay put; only the middle scrolls once the
+    /// panel reaches its height limit. Each part has its own glass container
+    /// so the scroll view clips the middle's glass.
+    private var livePanel: some View {
+        VStack(spacing: 0) {
+            GlassEffectContainer(spacing: 12) { Header() }
+                .padding([.horizontal, .top], 14)
+                .padding(.bottom, 12)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { headerHeight = $0 }
+            ScrollView {
+                GlassEffectContainer(spacing: 12) { middle }
+                    .padding(.horizontal, 14)
+                    .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { middleHeight = $0 }
+            }
+            .scrollIndicators(.visible)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .frame(height: min(middleHeight ?? scrollLimit, scrollLimit))
+            GlassEffectContainer(spacing: 12) { Footer() }
+                .padding([.horizontal, .bottom], 14)
+                .padding(.top, 12)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { footerHeight = $0 }
         }
         .frame(width: 368)
         .overlay(alignment: .bottom) {
@@ -33,7 +92,12 @@ struct MenuContent: View {
         }
         .animation(.smooth, value: model.toast)
         .animation(.smooth, value: model.overThreshold.map(\.id))
-        .onAppear { model.popoverOpened() }
+        .onAppear {
+            let pointer = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+            screenHeight = screen.map { max(1, $0.visibleFrame.height - 24) }
+            model.popoverOpened()
+        }
     }
 }
 
@@ -215,9 +279,13 @@ private struct PlanSection: View {
 }
 
 private struct LimitRow: View {
+    @Environment(AppModel.self) private var model
     let limit: PlanLimit
 
     var body: some View {
+        let pace = model.pace(for: limit)
+        // Red when it fills within the hour, orange when it fills before the reset.
+        let warning: Color? = pace?.fullAt.map { $0.timeIntervalSinceNow < 3600 ? .red : .orange }
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(limit.title).font(.callout.weight(.medium))
@@ -228,8 +296,22 @@ private struct LimitRow: View {
                     .contentTransition(.numericText())
             }
             MeterBar(fraction: limit.percent / 100, tint: tint)
-            if let resets = Format.resets(limit.resetsAt) {
-                Text(resets).font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                if let resets = Format.resets(limit.resetsAt) { Text(resets) }
+                Spacer(minLength: 8)
+                if let pace {
+                    Text(pace.isIdle ? "Idle" : "\(Format.pace(pace.multiple)) pace")
+                        .monospacedDigit()
+                        .foregroundStyle(warning.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+                        .help("Filling at \(Format.pace(pace.multiple)) the steady pace. At 1× it reaches 100% right at the reset.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if let full = pace?.fullAt, let warning {
+                Label("Full around \(Format.clock(full)) at this pace", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(warning)
             }
         }
         .accessibilityElement(children: .combine)
@@ -244,36 +326,39 @@ private struct LimitRow: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Set in the `--render-menu` snapshot, which can't draw drag and drop.
+    @Entry var rendersMenuSnapshot = false
+}
+
 private struct SessionsSection: View {
     @Environment(AppModel.self) private var model
-    /// Height of the list up to the bottom of the 4th row.
-    @State private var fourRowsHeight: CGFloat = 0
-    /// Where each row starts and the scrolled list's visible bottom, both in
-    /// the list's own coordinates, to count the sessions still out of sight.
-    @State private var rowTops: [String: CGFloat] = [:]
-    @State private var visibleBottom: CGFloat = 0
-    private let visibleRows = 4
+    @Environment(\.rendersMenuSnapshot) private var rendersSnapshot
+    let visibleRows: Int
+    @State private var expanded = false
+    @State private var draggedSessionID: String?
 
-    /// Sessions whose rows start below the visible part of the list.
-    private var hiddenBelow: [String] {
-        model.sessions.map(\.id).filter { (rowTops[$0] ?? 0) > visibleBottom - 8 }
-    }
-
-    private func moreButton(count: Int, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label("\(count) more", systemImage: "chevron.down")
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 4)
-        }
-        .buttonStyle(.glass)
-        .controlSize(.small)
-        .help("Scroll to see the other sessions")
-        .padding(.bottom, 8)
-        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-    }
+    private var hiddenCount: Int { max(0, model.sessions.count - visibleRows) }
 
     var body: some View {
         SectionCard("Sessions", contentPadding: 0) {
+            Menu {
+                ForEach(AppModel.SessionSort.allCases, id: \.self) { sort in
+                    Toggle(sort.title, isOn: Binding(
+                        get: { model.sessionSort == sort },
+                        set: { if $0 { model.setSessionSort(sort) } }
+                    ))
+                }
+            } label: {
+                Label(model.sessionSort.title, systemImage: "arrow.up.arrow.down")
+                    .font(.caption)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("Sort sessions")
+            .accessibilityValue(model.sessionSort.title)
+            .help("Sort sessions")
+        } content: {
             if model.sessions.isEmpty {
                 ContentUnavailableView {
                     Label("No Live Sessions", systemImage: "terminal")
@@ -282,51 +367,111 @@ private struct SessionsSection: View {
                 }
                 .controlSize(.small)
                 .padding(12)
-            } else if model.sessions.count > visibleRows {
-                // Show four rows and scroll the rest. A ScrollView has no
-                // height of its own in a menu bar window, so it's set from
-                // where the 4th row ends.
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        rows
-                    }
-                    .scrollIndicators(.visible)
-                    .frame(height: max(fourRowsHeight + 12, 120))
-                    .clipped()
-                    .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.maxY } action: { _, maxY in
-                        visibleBottom = maxY
-                    }
-                    .overlay(alignment: .bottom) {
-                        if let next = hiddenBelow.first {
-                            moreButton(count: hiddenBelow.count) {
-                                withAnimation(.smooth) { proxy.scrollTo(next, anchor: .bottom) }
-                            }
-                        }
-                    }
-                    .animation(.smooth(duration: 0.2), value: hiddenBelow.count)
-                }
             } else {
-                rows
+                VStack(spacing: 0) {
+                    let rows = expanded ? model.sessions[...] : model.sessions.prefix(visibleRows)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
+                        if index > 0 { Divider().padding(.vertical, 8) }
+                        // One row type in every sort, so switching sorts keeps
+                        // a row's state, like a message draft.
+                        SessionRow(session: session, makeDragItem: model.sessionSort == .manual && !rendersSnapshot ? { dragItem(for: session) } : nil)
+                            .modifier(SessionDropTarget(model: model, target: session, draggedID: $draggedSessionID))
+                    }
+                    if hiddenCount > 0 {
+                        Divider().padding(.vertical, 8)
+                        Button {
+                            withAnimation(.smooth(duration: 0.2)) { expanded.toggle() }
+                        } label: {
+                            Label(expanded ? "Show fewer sessions" : "Show \(hiddenCount) more",
+                                  systemImage: expanded ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.regular)
+                    }
+                }
+                .padding(12)
+                .onChange(of: hiddenCount) { if hiddenCount == 0 { expanded = false } }
+                .onHover { model.holdsSessionOrder = $0 }
+                .onDisappear { model.holdsSessionOrder = false }
             }
         }
     }
+
+    private func dragItem(for session: LiveSession) -> NSItemProvider {
+        draggedSessionID = session.id
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.tallySessionOrder.identifier, visibility: .ownProcess) { completion in
+            completion(Data(), nil)
+            return nil
+        }
+        return provider
+    }
 }
 
-extension SessionsSection {
-    private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(model.sessions.enumerated()), id: \.element.id) { index, session in
-                if index > 0 { Divider().padding(.vertical, 10) }
-                SessionRow(session: session)
-                    .id(session.id)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sessionList")) } action: { frame in
-                        if index == visibleRows - 1 { fourRowsHeight = frame.maxY }
-                        rowTops[session.id] = frame.minY
-                    }
-            }
+extension UTType {
+    /// A session being dragged to a new place in the list. The payload is
+    /// empty; the list knows which session it is.
+    static let tallySessionOrder = UTType(exportedAs: "com.mert.tally.session-order", conformingTo: .data)
+}
+
+/// Takes a dragged session in Manual. In the other sorts it never accepts
+/// a drop, since `canDropSession` is false outside Manual.
+private struct SessionDropTarget: ViewModifier {
+    @Environment(\.rendersMenuSnapshot) private var rendersSnapshot
+    let model: AppModel
+    let target: LiveSession
+    @Binding var draggedID: String?
+    @State private var isTargeted = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if rendersSnapshot {
+            content
+        } else {
+            droppable(content)
         }
-        .padding(12)
-        .coordinateSpace(.named("sessionList"))
+    }
+
+    private func droppable(_ content: Content) -> some View {
+        content
+            .background {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.accentColor.opacity(0.16))
+                        .padding(.horizontal, -6)
+                        .padding(.vertical, -4)
+                }
+            }
+            .contentShape(.rect)
+            .onDrop(of: [.tallySessionOrder], delegate: SessionOrderDrop(
+                model: model, target: target, draggedID: $draggedID, isTargeted: $isTargeted
+            ))
+    }
+}
+
+private struct SessionOrderDrop: DropDelegate {
+    let model: AppModel
+    let target: LiveSession
+    @Binding var draggedID: String?
+    @Binding var isTargeted: Bool
+
+    func validateDrop(info: DropInfo) -> Bool {
+        draggedID.map { model.canDropSession($0, onto: target) } ?? false
+    }
+
+    func dropEntered(info: DropInfo) { isTargeted = true }
+    func dropExited(info: DropInfo) { isTargeted = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: validateDrop(info: info) ? .move : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        guard let id = draggedID else { return false }
+        draggedID = nil
+        return model.dropSession(id, onto: target)
     }
 }
 
@@ -335,6 +480,7 @@ private struct TodaySection: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var selected: String?
     @State private var hoverDate: Date?
+    @State var expanded: Bool
 
     /// Validated categorical slots in fixed order (blue, orange, aqua, yellow,
     /// magenta, green, violet), stepped per mode; "Other" is neutral.
@@ -383,18 +529,36 @@ private struct TodaySection: View {
                     }
                 }
 
-                chart(week)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.smooth(duration: 0.2)) { expanded.toggle() }
+                    } label: {
+                        Label("Weekly breakdown", systemImage: expanded ? "chevron.down" : "chevron.right")
+                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityValue(expanded ? "Expanded" : "Collapsed")
 
-                if !week.series.isEmpty {
-                    VStack(spacing: 2) {
-                        ForEach(week.series) { p in
-                            legendRow(p, color: color(for: p.path, in: week.series))
+                    if expanded {
+                        VStack(alignment: .leading, spacing: 10) {
+                            chart(week)
+                            if !week.series.isEmpty {
+                                VStack(spacing: 2) {
+                                    ForEach(week.series) { p in
+                                        legendRow(p, color: color(for: p.path, in: week.series))
+                                    }
+                                }
+                                Text("Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
-                    Text("Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .onChange(of: expanded) {
+                    if !expanded { selected = nil; hoverDate = nil }
                 }
             }
         }

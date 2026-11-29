@@ -3,6 +3,7 @@ import SwiftUI
 struct SessionRow: View {
     @Environment(AppModel.self) private var model
     let session: LiveSession
+    var makeDragItem: (() -> NSItemProvider)? = nil
 
     @State private var composing = false
     @State private var message = ""
@@ -14,31 +15,34 @@ struct SessionRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                StatusDot(status: session.status)
-                if model.isPinned(session) {
-                    Image(systemName: "pin.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(45))
-                        .accessibilityLabel("Pinned")
-                }
-                Text(session.projectName)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
-                if session.hasProject {
-                    Text(session.name)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                SessionStatusMark(status: session.status)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if model.isPinned(session) {
+                        Image(systemName: "pin.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(45))
+                            .accessibilityLabel("Pinned")
+                    }
+                    Text(session.projectName)
+                        .font(.body.weight(.semibold))
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                    if session.hasProject {
+                        Text(session.name)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                    Text(statusText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(session.isWaiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .help(session.waitingFor.map { "Waiting for \($0)" } ?? "")
                 }
-                Spacer(minLength: 4)
-                Text(statusText)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(session.isWaiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                    .help(session.waitingFor.map { "Waiting for \($0)" } ?? "")
             }
+            .modifier(SessionTitleDrag(makeItem: makeDragItem, title: session.projectName))
 
             ContextMeter(tokens: tokens, scale: model.criticalThreshold, tint: model.contextColor(tokens))
 
@@ -146,6 +150,10 @@ struct SessionRow: View {
             Divider()
         }
         Button(model.isPinned(session) ? "Unpin" : "Pin to Top", systemImage: model.isPinned(session) ? "pin.slash" : "pin") { model.togglePin(session) }
+        ForEach(AppModel.SessionMove.allCases, id: \.self) { direction in
+            Button(direction.title, systemImage: direction.symbol) { model.move(session, direction) }
+                .disabled(!model.canMove(session, direction))
+        }
         Button("Copy Resume Command", systemImage: "doc.on.doc") { model.copyResumeCommand(session) }
         Button("Show Transcript in Finder", systemImage: "folder") { model.revealTranscript(session) }
             .disabled(session.transcriptURL == nil)
@@ -181,6 +189,9 @@ struct SessionRow: View {
             menu.addItem(.separator())
         }
         add(model.isPinned(session) ? "Unpin" : "Pin to Top", model.isPinned(session) ? "pin.slash" : "pin") { model.togglePin(session) }
+        for direction in AppModel.SessionMove.allCases {
+            add(direction.title, direction.symbol, enabled: model.canMove(session, direction)) { model.move(session, direction) }
+        }
         add("Copy Resume Command", "doc.on.doc") { model.copyResumeCommand(session) }
         add("Show Transcript in Finder", "folder", enabled: session.transcriptURL != nil) { model.revealTranscript(session) }
         menu.addItem(.separator())
@@ -197,22 +208,49 @@ struct SessionRow: View {
     }
 }
 
-private struct StatusDot: View {
+private struct SessionTitleDrag: ViewModifier {
+    let makeItem: (() -> NSItemProvider)?
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let makeItem {
+            content
+                .contentShape(.rect)
+                .help("Drag to reorder \(title)")
+                .onDrag(makeItem) {
+                    Text(title)
+                        .lineLimit(1)
+                        .padding(8)
+                        .background(.regularMaterial, in: .rect(cornerRadius: 8))
+                }
+        } else {
+            content
+        }
+    }
+}
+
+private struct SessionStatusMark: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let status: String
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 8, height: 8)
-            .overlay {
-                if status == "busy" {
-                    Circle().stroke(color.opacity(0.5), lineWidth: 2).scaleEffect(1.8)
-                        .phaseAnimator([0.0, 1.0]) { view, phase in
-                            view.opacity(1 - phase).scaleEffect(0.6 + phase * 0.6)
-                        } animation: { _ in .easeOut(duration: 1.2) }
+        Group {
+            if status == "busy" && !reduceMotion {
+                dot.phaseAnimator([false, true]) { dot, dimmed in
+                    dot.opacity(dimmed ? 0.45 : 1)
+                } animation: { _ in
+                    .easeInOut(duration: 1.2)
                 }
+            } else {
+                dot
             }
-            .accessibilityHidden(true)
+        }
+        .frame(width: 14, height: 14)
+        .accessibilityHidden(true) // The row also shows the status as text.
+    }
+
+    private var dot: some View {
+        Circle().fill(color).frame(width: 8, height: 8)
     }
 
     private var color: Color {

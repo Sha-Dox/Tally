@@ -25,6 +25,8 @@ struct LiveSession: Identifiable, Hashable {
     var isBusy: Bool { status == "busy" }
     var isIdle: Bool { status == "idle" }
     var isWaiting: Bool { status == "waiting" }
+    /// Mid-turn: working, or stopped at a prompt that needs you.
+    var isActive: Bool { isBusy || isWaiting }
     var canControl: Bool { rexBlock != nil }
 }
 
@@ -193,6 +195,18 @@ enum Format {
         guard let family = parts.first else { return id }
         let version = parts.dropFirst().joined(separator: ".")
         return version.isEmpty ? family.capitalized : "\(family.capitalized) \(version)"
+    }
+
+    /// "0.4×", "1.2×", "12×"
+    static func pace(_ multiple: Double) -> String {
+        String(format: multiple >= 10 ? "%.0f×" : "%.1f×", multiple)
+    }
+
+    /// A time today, or a weekday and time further out.
+    static func clock(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 
     static func resets(_ date: Date?) -> String? {

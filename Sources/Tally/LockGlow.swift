@@ -93,7 +93,7 @@ final class LockGlow {
             window.canBecomeVisibleWithoutLogin = true
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
             window.animationBehavior = .none
-            window.contentView = GlowView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            window.contentView = GlowView(frame: NSRect(origin: .zero, size: screen.frame.size), screen: screen)
             window.setFrame(screen.frame, display: false)
             window.orderFrontRegardless()
             LockScreenSpace.shared.add(window)
@@ -117,7 +117,7 @@ final class LockGlow {
 /// The glow: a soft orange haze inside the screen edges whose opacity
 /// breathes. Core Animation runs the pulse, so it costs no CPU.
 final class GlowView: NSView {
-    override init(frame: NSRect) {
+    init(frame: NSRect, screen: NSScreen? = nil) {
         super.init(frame: frame)
         wantsLayer = true
         let glow = CAShapeLayer()
@@ -129,8 +129,30 @@ final class GlowView: NSView {
         path.addLines(between: [CGPoint(x: outer.minX, y: outer.minY), CGPoint(x: outer.maxX, y: outer.minY),
                                 CGPoint(x: outer.maxX, y: outer.maxY), CGPoint(x: outer.minX, y: outer.maxY)])
         path.closeSubpath()
-        path.addLines(between: [CGPoint(x: bounds.minX, y: bounds.minY), CGPoint(x: bounds.minX, y: bounds.maxY),
-                                CGPoint(x: bounds.maxX, y: bounds.maxY), CGPoint(x: bounds.maxX, y: bounds.minY)])
+        let top = bounds.maxY
+        path.move(to: CGPoint(x: bounds.minX, y: bounds.minY))
+        path.addLine(to: CGPoint(x: bounds.minX, y: top))
+        if let screen, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            // Auxiliary areas flank the camera housing; only their widths
+            // matter, since this path is in view coordinates. The notch is
+            // filled solid, so it's drawn a little inside the housing with
+            // generous corners: none of the fill lands on visible pixels and
+            // only its soft shadow shows around the notch.
+            let inset: CGFloat = 2
+            let start = bounds.minX + left.width + inset
+            let end = bounds.maxX - right.width - inset
+            let depth = screen.safeAreaInsets.top - inset
+            if start > bounds.minX, end < bounds.maxX, end > start, depth > 0, depth < bounds.height {
+                let bottom = top - depth
+                let radius = min(10, depth / 2, (end - start) / 2)
+                path.addLine(to: CGPoint(x: start, y: top))
+                path.addArc(tangent1End: CGPoint(x: start, y: bottom), tangent2End: CGPoint(x: end, y: bottom), radius: radius)
+                path.addArc(tangent1End: CGPoint(x: end, y: bottom), tangent2End: CGPoint(x: end, y: top), radius: radius)
+                path.addLine(to: CGPoint(x: end, y: top))
+            }
+        }
+        path.addLine(to: CGPoint(x: bounds.maxX, y: top))
+        path.addLine(to: CGPoint(x: bounds.maxX, y: bounds.minY))
         path.closeSubpath()
         glow.path = path
         glow.fillRule = .evenOdd
