@@ -12,7 +12,7 @@ struct TallyApp: App {
             let path = CommandLine.arguments[i + 1]
             let model = _model.wrappedValue
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                let renderer = ImageRenderer(content: MenuContent().environment(model).background(Color(white: 0.16)).environment(\.colorScheme, .dark))
+                let renderer = ImageRenderer(content: MenuContent(rendersSnapshot: true).environment(model).background(Color(white: 0.16)).environment(\.colorScheme, .dark))
                 renderer.scale = 2
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                    let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
@@ -212,6 +212,7 @@ struct SettingsView: View {
             Divider()
             switch selectedPage {
             case .general: page(general)
+            case .panel: page(PanelSettings())
             case .context: page(context)
             case .alerts: page(alerts)
             case .keepAwake: page(keepAwake)
@@ -289,6 +290,9 @@ struct SettingsView: View {
             }
             .disabled(!model.keepAwake)
             .onChange(of: lockGlow) { model.updateSleepAssertion() }
+            LabeledContent("Screen glow") {
+                Button("Preview") { model.lockGlow.preview() }
+            }
             LabeledContent("Lid-closed permission") {
                 if lidSetUp {
                     Button("Remove") {
@@ -320,10 +324,6 @@ struct SettingsView: View {
             Picker("Show", selection: $style) {
                 ForEach(MenuBarStyle.allCases) { Text($0.title).tag($0.rawValue) }
             }
-        }
-
-        Section("Plan") {
-            Toggle("Show plan limits", isOn: $showPlan)
         }
 
         Section {
@@ -388,12 +388,13 @@ private struct RunSetupButton: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, context, alerts, keepAwake, limits
+    case general, panel, context, alerts, keepAwake, limits
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
+        case .panel: "Panel"
         case .context: "Context"
         case .alerts: "Alerts"
         case .keepAwake: "Keep Awake"
@@ -404,6 +405,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .panel: "rectangle.topthird.inset.filled"
         case .context: "gauge.with.dots.needle.67percent"
         case .alerts: "bell"
         case .keepAwake: "cup.and.saucer"

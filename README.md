@@ -52,8 +52,12 @@ you to confirm the first time you open it.
   numbers Claude Code's `/usage` shows.
 - **Live sessions:** each running session with its title, project, status,
   model and context size. The bar shifts gradually from green through orange
-  (400K by default) to red (600K by default). Pin sessions to the top; the
-  order never jumps around.
+  (400K by default) to red (600K by default). Use a session’s More menu to
+  move it up or down. Pinned sessions stay above unpinned sessions, and
+  each group remembers its order across refreshes.
+- **Panel layout** (*Settings → Panel*): choose a maximum height, how many
+  sessions appear initially, and which sections to show. The panel scrolls
+  when it reaches its height limit.
 - **Alerts** (each can be switched off in *Settings → Alerts*):
   - **Done:** a notification when a session finishes a turn of 30 seconds or
     more.

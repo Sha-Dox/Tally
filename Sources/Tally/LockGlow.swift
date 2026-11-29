@@ -93,7 +93,7 @@ final class LockGlow {
             window.canBecomeVisibleWithoutLogin = true
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
             window.animationBehavior = .none
-            window.contentView = GlowView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            window.contentView = GlowView(frame: NSRect(origin: .zero, size: screen.frame.size), screen: screen)
             window.setFrame(screen.frame, display: false)
             window.orderFrontRegardless()
             LockScreenSpace.shared.add(window)
@@ -117,7 +117,7 @@ final class LockGlow {
 /// The glow: a soft orange haze inside the screen edges whose opacity
 /// breathes. Core Animation runs the pulse, so it costs no CPU.
 final class GlowView: NSView {
-    override init(frame: NSRect) {
+    init(frame: NSRect, screen: NSScreen? = nil) {
         super.init(frame: frame)
         wantsLayer = true
         let glow = CAShapeLayer()
@@ -129,8 +129,30 @@ final class GlowView: NSView {
         path.addLines(between: [CGPoint(x: outer.minX, y: outer.minY), CGPoint(x: outer.maxX, y: outer.minY),
                                 CGPoint(x: outer.maxX, y: outer.maxY), CGPoint(x: outer.minX, y: outer.maxY)])
         path.closeSubpath()
-        path.addLines(between: [CGPoint(x: bounds.minX, y: bounds.minY), CGPoint(x: bounds.minX, y: bounds.maxY),
-                                CGPoint(x: bounds.maxX, y: bounds.maxY), CGPoint(x: bounds.maxX, y: bounds.minY)])
+        let top = bounds.maxY
+        path.move(to: CGPoint(x: bounds.minX, y: bounds.minY))
+        path.addLine(to: CGPoint(x: bounds.minX, y: top))
+        if let screen, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            // Auxiliary areas flank the camera housing. Normalize to the
+            // left edge of the display, since this path is in view coordinates.
+            let start = bounds.minX + left.width
+            let end = bounds.maxX - right.width
+            let depth = screen.safeAreaInsets.top
+            if start > bounds.minX, end < bounds.maxX, end > start, depth > 0, depth < bounds.height {
+                let bottom = top - depth
+                let radius = min(6, depth / 2, (end - start) / 2)
+                let upperLeft = CGPoint(x: start, y: top)
+                let lowerLeft = CGPoint(x: start, y: bottom)
+                let lowerRight = CGPoint(x: end, y: bottom)
+                let upperRight = CGPoint(x: end, y: top)
+                path.addArc(tangent1End: upperLeft, tangent2End: lowerLeft, radius: radius)
+                path.addArc(tangent1End: lowerLeft, tangent2End: lowerRight, radius: radius)
+                path.addArc(tangent1End: lowerRight, tangent2End: upperRight, radius: radius)
+                path.addArc(tangent1End: upperRight, tangent2End: CGPoint(x: bounds.maxX, y: top), radius: radius)
+            }
+        }
+        path.addLine(to: CGPoint(x: bounds.maxX, y: top))
+        path.addLine(to: CGPoint(x: bounds.maxX, y: bounds.minY))
         path.closeSubpath()
         glow.path = path
         glow.fillRule = .evenOdd

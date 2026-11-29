@@ -13,6 +13,7 @@ enum SettingsKey {
     static let menuBarStyle = "menuBarStyle"
     static let showPlan = "showPlan"
     static let pinnedSessions = "pinnedSessions"
+    static let sessionOrder = "sessionOrder"
     static let followClaudeCode = "followClaudeCode"
     static let keepAwake = "keepAwake"
     static let keepAwakeLidClosed = "keepAwakeLidClosed"
@@ -337,17 +338,7 @@ final class AppModel {
             found.append(session)
         }
 
-        // Stable order so rows never jump around: pinned sessions first in
-        // the order they were pinned, then the rest by start time.
-        let pins = pinned
-        sessions = found.sorted { a, b in
-            switch (pins.firstIndex(of: a.id), pins.firstIndex(of: b.id)) {
-            case let (x?, y?): return x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            case (nil, nil): return (a.startedAt, a.pid) < (b.startedAt, b.pid)
-            }
-        }
+        sessions = orderedSessions(found)
         lastUpdated = .now
         trackTurns()
         updateSleepAssertion()
@@ -543,7 +534,54 @@ final class AppModel {
         }
     }
 
-    // MARK: Pinning
+    // MARK: Session order
+
+    private var sessionOrder: [String] {
+        UserDefaults.standard.stringArray(forKey: SettingsKey.sessionOrder) ?? []
+    }
+
+    private func orderedSessions(_ sessions: [LiveSession]) -> [LiveSession] {
+        let pins = pinned
+        let order = sessionOrder
+        return sessions.sorted { a, b in
+            let lhs = pins.firstIndex(of: a.id).map { (0, $0) }
+                ?? order.firstIndex(of: a.id).map { (1, $0) } ?? (2, 0)
+            let rhs = pins.firstIndex(of: b.id).map { (0, $0) }
+                ?? order.firstIndex(of: b.id).map { (1, $0) } ?? (2, 0)
+            if lhs != rhs { return lhs < rhs }
+            return (a.startedAt, a.pid) < (b.startedAt, b.pid)
+        }
+    }
+
+    enum SessionMove: Int, CaseIterable {
+        case up = -1, down = 1
+        var title: String { self == .up ? "Move Up" : "Move Down" }
+        var symbol: String { self == .up ? "arrow.up" : "arrow.down" }
+    }
+
+    private func moveIndices(_ session: LiveSession, _ direction: SessionMove) -> (Int, Int)? {
+        guard let from = sessions.firstIndex(where: { $0.id == session.id }) else { return nil }
+        let to = from + direction.rawValue
+        guard sessions.indices.contains(to), isPinned(session) == isPinned(sessions[to]) else { return nil }
+        return (from, to)
+    }
+
+    func canMove(_ session: LiveSession, _ direction: SessionMove) -> Bool {
+        moveIndices(session, direction) != nil
+    }
+
+    func move(_ session: LiveSession, _ direction: SessionMove) {
+        guard let (from, to) = moveIndices(session, direction) else { return }
+        let movingPin = isPinned(session)
+        let pins = Set(pinned)
+        var reordered = sessions
+        reordered.swapAt(from, to)
+        if !Demo.isOn {
+            let ids = reordered.map(\.id).filter { pins.contains($0) == movingPin }
+            UserDefaults.standard.set(ids, forKey: movingPin ? SettingsKey.pinnedSessions : SettingsKey.sessionOrder)
+        }
+        withAnimation(.smooth) { sessions = reordered }
+    }
 
     var pinned: [String] {
         UserDefaults.standard.stringArray(forKey: SettingsKey.pinnedSessions) ?? []

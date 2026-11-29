@@ -146,6 +146,10 @@ struct SessionRow: View {
             Divider()
         }
         Button(model.isPinned(session) ? "Unpin" : "Pin to Top", systemImage: model.isPinned(session) ? "pin.slash" : "pin") { model.togglePin(session) }
+        ForEach(AppModel.SessionMove.allCases, id: \.self) { direction in
+            Button(direction.title, systemImage: direction.symbol) { model.move(session, direction) }
+                .disabled(!model.canMove(session, direction))
+        }
         Button("Copy Resume Command", systemImage: "doc.on.doc") { model.copyResumeCommand(session) }
         Button("Show Transcript in Finder", systemImage: "folder") { model.revealTranscript(session) }
             .disabled(session.transcriptURL == nil)
@@ -181,6 +185,9 @@ struct SessionRow: View {
             menu.addItem(.separator())
         }
         add(model.isPinned(session) ? "Unpin" : "Pin to Top", model.isPinned(session) ? "pin.slash" : "pin") { model.togglePin(session) }
+        for direction in AppModel.SessionMove.allCases {
+            add(direction.title, direction.symbol, enabled: model.canMove(session, direction)) { model.move(session, direction) }
+        }
         add("Copy Resume Command", "doc.on.doc") { model.copyResumeCommand(session) }
         add("Show Transcript in Finder", "folder", enabled: session.transcriptURL != nil) { model.revealTranscript(session) }
         menu.addItem(.separator())

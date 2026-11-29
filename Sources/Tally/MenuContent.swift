@@ -4,22 +4,53 @@ import SwiftUI
 struct MenuContent: View {
     @Environment(AppModel.self) private var model
     @AppStorage(SettingsKey.showPlan) private var showPlan = true
+    private var panel = PanelPreferences()
+    @State private var contentHeight: CGFloat?
+    @State private var screenHeight: CGFloat?
 
-    var body: some View {
+    private var heightLimit: CGFloat {
+        min(CGFloat(panel.height.rawValue), screenHeight ?? .infinity)
+    }
+
+    // ImageRenderer can't draw AppKit-backed scroll views. Render the same
+    // stack directly in the developer snapshot instead.
+    var rendersSnapshot = false
+
+    private var sections: some View {
         GlassEffectContainer(spacing: 12) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 Header()
                 UpdateBanner()
                 BudgetBanner()
-                if !model.overThreshold.isEmpty { WarningBanner() }
+                if panel.contextBanner && !model.overThreshold.isEmpty { WarningBanner() }
                 if showPlan { PlanSection() }
-                SessionsSection()
-                TodaySection()
+                if panel.sessionRows > 0 { SessionsSection(visibleRows: panel.sessionRows) }
+                if panel.usage != .hidden {
+                    TodaySection(expanded: panel.usage == .detailed).id(panel.usage)
+                }
                 Footer()
             }
             .padding(14)
         }
-        .frame(width: 368)
+    }
+
+    var body: some View {
+        if rendersSnapshot {
+            sections.frame(width: 368)
+        } else {
+            livePanel
+        }
+    }
+
+    private var livePanel: some View {
+        ScrollView {
+            sections.onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height in
+                contentHeight = height
+            }
+        }
+        .scrollIndicators(.visible)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 368, height: min(contentHeight ?? heightLimit, heightLimit))
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 Text(toast)
@@ -33,7 +64,12 @@ struct MenuContent: View {
         }
         .animation(.smooth, value: model.toast)
         .animation(.smooth, value: model.overThreshold.map(\.id))
-        .onAppear { model.popoverOpened() }
+        .onAppear {
+            let pointer = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+            screenHeight = screen.map { max(1, $0.visibleFrame.height - 24) }
+            model.popoverOpened()
+        }
     }
 }
 
@@ -246,31 +282,10 @@ private struct LimitRow: View {
 
 private struct SessionsSection: View {
     @Environment(AppModel.self) private var model
-    /// Height of the list up to the bottom of the 4th row.
-    @State private var fourRowsHeight: CGFloat = 0
-    /// Where each row starts and the scrolled list's visible bottom, both in
-    /// the list's own coordinates, to count the sessions still out of sight.
-    @State private var rowTops: [String: CGFloat] = [:]
-    @State private var visibleBottom: CGFloat = 0
-    private let visibleRows = 4
+    let visibleRows: Int
+    @State private var expanded = false
 
-    /// Sessions whose rows start below the visible part of the list.
-    private var hiddenBelow: [String] {
-        model.sessions.map(\.id).filter { (rowTops[$0] ?? 0) > visibleBottom - 8 }
-    }
-
-    private func moreButton(count: Int, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label("\(count) more", systemImage: "chevron.down")
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 4)
-        }
-        .buttonStyle(.glass)
-        .controlSize(.small)
-        .help("Scroll to see the other sessions")
-        .padding(.bottom, 8)
-        .transition(.opacity.combined(with: .scale(scale: 0.9)))
-    }
+    private var hiddenCount: Int { max(0, model.sessions.count - visibleRows) }
 
     var body: some View {
         SectionCard("Sessions", contentPadding: 0) {
@@ -282,51 +297,31 @@ private struct SessionsSection: View {
                 }
                 .controlSize(.small)
                 .padding(12)
-            } else if model.sessions.count > visibleRows {
-                // Show four rows and scroll the rest. A ScrollView has no
-                // height of its own in a menu bar window, so it's set from
-                // where the 4th row ends.
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        rows
-                    }
-                    .scrollIndicators(.visible)
-                    .frame(height: max(fourRowsHeight + 12, 120))
-                    .clipped()
-                    .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.maxY } action: { _, maxY in
-                        visibleBottom = maxY
-                    }
-                    .overlay(alignment: .bottom) {
-                        if let next = hiddenBelow.first {
-                            moreButton(count: hiddenBelow.count) {
-                                withAnimation(.smooth) { proxy.scrollTo(next, anchor: .bottom) }
-                            }
-                        }
-                    }
-                    .animation(.smooth(duration: 0.2), value: hiddenBelow.count)
-                }
             } else {
-                rows
-            }
-        }
-    }
-}
-
-extension SessionsSection {
-    private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(model.sessions.enumerated()), id: \.element.id) { index, session in
-                if index > 0 { Divider().padding(.vertical, 10) }
-                SessionRow(session: session)
-                    .id(session.id)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sessionList")) } action: { frame in
-                        if index == visibleRows - 1 { fourRowsHeight = frame.maxY }
-                        rowTops[session.id] = frame.minY
+                VStack(spacing: 0) {
+                    let rows = expanded ? model.sessions[...] : model.sessions.prefix(visibleRows)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
+                        if index > 0 { Divider().padding(.vertical, 8) }
+                        SessionRow(session: session)
                     }
+                    if hiddenCount > 0 {
+                        Divider().padding(.vertical, 8)
+                        Button {
+                            withAnimation(.smooth(duration: 0.2)) { expanded.toggle() }
+                        } label: {
+                            Label(expanded ? "Show fewer sessions" : "Show \(hiddenCount) more",
+                                  systemImage: expanded ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.regular)
+                    }
+                }
+                .padding(12)
+                .onChange(of: hiddenCount) { if hiddenCount == 0 { expanded = false } }
             }
         }
-        .padding(12)
-        .coordinateSpace(.named("sessionList"))
     }
 }
 
@@ -335,6 +330,7 @@ private struct TodaySection: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var selected: String?
     @State private var hoverDate: Date?
+    @State var expanded: Bool
 
     /// Validated categorical slots in fixed order (blue, orange, aqua, yellow,
     /// magenta, green, violet), stepped per mode; "Other" is neutral.
@@ -383,18 +379,36 @@ private struct TodaySection: View {
                     }
                 }
 
-                chart(week)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.smooth(duration: 0.2)) { expanded.toggle() }
+                    } label: {
+                        Label("Weekly breakdown", systemImage: expanded ? "chevron.down" : "chevron.right")
+                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityValue(expanded ? "Expanded" : "Collapsed")
 
-                if !week.series.isEmpty {
-                    VStack(spacing: 2) {
-                        ForEach(week.series) { p in
-                            legendRow(p, color: color(for: p.path, in: week.series))
+                    if expanded {
+                        VStack(alignment: .leading, spacing: 10) {
+                            chart(week)
+                            if !week.series.isEmpty {
+                                VStack(spacing: 2) {
+                                    ForEach(week.series) { p in
+                                        legendRow(p, color: color(for: p.path, in: week.series))
+                                    }
+                                }
+                                Text("Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
-                    Text("Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .onChange(of: expanded) {
+                    if !expanded { selected = nil; hoverDate = nil }
                 }
             }
         }
