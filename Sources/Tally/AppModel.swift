@@ -16,6 +16,7 @@ enum SettingsKey {
     static let followClaudeCode = "followClaudeCode"
     static let keepAwake = "keepAwake"
     static let keepAwakeLidClosed = "keepAwakeLidClosed"
+    static let lockGlow = "lockGlow"
     static let setupCompleted = "setupCompleted"
     static let notifyDone = "notifyDone"
     static let notifyNeedsYou = "notifyNeedsYou"
@@ -33,6 +34,7 @@ final class AppModel {
     var toast: String?
 
     @ObservationIgnored private let scanner = UsageScanner()
+    let budgets = Budgets()
     /// Each transcript's main project, so a session sitting in home still
     /// shows the project it's working on.
     private var mainProjects: [String: String] = [:]
@@ -57,6 +59,7 @@ final class AppModel {
     @ObservationIgnored private var sleepAssertion = IOPMAssertionID(0)
     @ObservationIgnored private var networkAssertion = IOPMAssertionID(0)
     @ObservationIgnored private var lidChangeInFlight = false
+    @ObservationIgnored let lockGlow = LockGlow()
     /// Last seen status per session and when its current turn started.
     @ObservationIgnored private var lastStatus: [String: String] = [:]
     @ObservationIgnored private var busySince: [String: Date] = [:]
@@ -115,11 +118,16 @@ final class AppModel {
             SettingsKey.menuBarStyle: MenuBarStyle.percent.rawValue,
             SettingsKey.showPlan: true,
             SettingsKey.keepAwakeLidClosed: true,
+            SettingsKey.lockGlow: true,
             SettingsKey.notifyDone: true,
             SettingsKey.notifyNeedsYou: true,
             SettingsKey.showBadge: true,
         ])
         Notifier.shared.configure(model: self)
+        if CommandLine.arguments.contains("--glow-preview") {
+            // After launch, once there are screens to cover.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.lockGlow.preview() }
+        }
 
         // Never leave lid-closed sleep disabled: undo a leftover from a crash,
         // and restore it when Tally quits.
@@ -218,6 +226,23 @@ final class AppModel {
         return grouped
             .map { ProjectUsage(path: $0.key, totals: $0.value) }
             .sorted { $0.totals.total > $1.totals.total }
+    }
+
+    func dayKeyString(_ date: Date) -> String { dayKey(date) }
+
+    /// Projects a usage limit can apply to: ones with usage in the last
+    /// month, plus folders Claude Code trusts, biggest first.
+    var budgetProjects: [String] {
+        let cal = Calendar.current
+        var totals: [String: Int] = [:]
+        for offset in 0..<30 {
+            guard let date = cal.date(byAdding: .day, value: -offset, to: .now) else { continue }
+            for (key, t) in days[dayKey(date)] ?? [:] where key.hasPrefix("/") {
+                let root = Project.root(of: key)
+                if Project.isProject(root) { totals[root, default: 0] += t.total }
+            }
+        }
+        return totals.sorted { $0.value > $1.value }.map(\.key)
     }
 
     private func dayKey(_ date: Date) -> String {
@@ -324,10 +349,13 @@ final class AppModel {
         days = await scanner.scan()
         mainProjects = await scanner.mainProjects()
         isScanning = false
+        // Plan-based limits need fresh plan numbers; this is rate-limited to once a minute.
+        if budgets.usesPlan { await refreshPlan(force: false) }
+        budgets.evaluate(self)
     }
 
     func refreshPlan(force: Bool) async {
-        guard UserDefaults.standard.bool(forKey: SettingsKey.showPlan) else { return }
+        guard UserDefaults.standard.bool(forKey: SettingsKey.showPlan) || budgets.usesPlan else { return }
         if !force, let at = planFetchedAt, Date.now.timeIntervalSince(at) < 60 { return }
         planFetchedAt = .now
         guard let result = await PlanUsageClient.fetch() else {
@@ -338,6 +366,7 @@ final class AppModel {
         }
         plan = result
         checkPlanWarnings()
+        budgets.evaluate(self)
     }
 
     /// With "Open and quit with Claude Code" on, quit once the last session
@@ -372,6 +401,7 @@ final class AppModel {
             IOPMAssertionRelease(networkAssertion)
             isPreventingSleep = false
         }
+        lockGlow.update(keepAwake: keepAwake, working: needed && isPreventingSleep)
 
         // Lid closed: stop below 15% battery so a Mac in a bag can't run flat.
         let battery = LidSleep.batteryLevelOnBattery
@@ -611,6 +641,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = Format.resets(limit.resetsAt) ?? ""
         content.sound = .default
         center.add(UNNotificationRequest(identifier: "plan-\(limit.id)", content: content, trigger: nil))
+    }
+
+    func budgetStopped(_ status: BudgetStatus) {
+        let content = UNMutableNotificationContent()
+        content.title = "Stopped \(status.projectName)"
+        content.body = (status.stoppedBecause ?? "Limit reached").prefix(1).uppercased() + (status.stoppedBecause ?? "").dropFirst()
+            + ". Resume it from Tally's menu."
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: "budget-\(status.id)", content: content, trigger: nil))
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {

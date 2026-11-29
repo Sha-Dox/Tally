@@ -9,6 +9,6 @@ let package = Package(
             name: "Tally",
             path: "Sources/Tally",
             swiftSettings: [.swiftLanguageMode(.v5)]
-        )
+        ),
     ]
 )

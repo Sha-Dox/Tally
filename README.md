@@ -3,7 +3,8 @@
 A macOS menu bar app for Claude Code. It shows your plan limits, every live
 session and how big its context is getting, and your token usage by project.
 It tells you when a session finishes or needs you, keeps your Mac awake while
-Claude works, and lets you control sessions from the menu bar. Built with
+Claude works, stops a project when it hits a usage limit you set, and lets you
+control sessions from the menu bar. Built with
 SwiftUI and Liquid Glass.
 
 > Tally is an independent project. It isn't made by or affiliated with Anthropic.
@@ -54,8 +55,16 @@ you to confirm the first time you open it.
 
   Clicking a session notification takes you to that session's terminal.
 - **Usage:** today's tokens, output, cache reads and replies, plus a 7-day
-  chart stacked by project. Hover a day for its breakdown; click a project to
-  focus on it.
+  chart stacked by project (up to 7 projects, then Other), with what each
+  project would have cost at API prices. Hover a day for its breakdown; click
+  a project to focus on it. Projects are named from the folder Claude Code
+  runs in (its git repository).
+- **Usage limits** (*Settings → Limits*): stop a project, or all of them, at a
+  share of your 5-hour or weekly plan usage, or at a dollar amount per day or
+  week at API prices. When a limit is reached, the project's next tool call
+  or prompt is refused with the reason, until the period resets or you click
+  **Resume**. This works through a `PreToolUse` and `UserPromptSubmit` hook
+  in `~/.claude/settings.json`, installed only while you have a limit set.
 - **Session controls** (for sessions running in the Rex terminal): go to the
   session, compact (waits until the session is idle), interrupt, or send it a
   message. Also: copy resume command, show transcript, end session.
@@ -66,6 +75,10 @@ you to confirm the first time you open it.
     only `pmset -a disablesleep 0|1`. Tally turns lid-closed sleep off only
     while a session is working, and back on when sessions are idle, when Tally
     quits, on the next launch after a crash, or below 15% battery.
+  - **Lock-screen glow:** while keep awake is on and your Mac is locked, a
+    soft orange glow pulses around the screen edges. While Claude is working
+    on power, the display stays on so you can see it. It can be turned off in
+    *Settings → Keep Awake*.
 - **Startup:** open at login, and/or open and quit with Claude Code. The
   second adds a `SessionStart` hook to `~/.claude/settings.json` (a copy of the
   original is saved as `settings.json.tally-backup`), and Tally quits 30
@@ -81,6 +94,7 @@ Tally runs entirely on your Mac and reads only what Claude Code already keeps:
 | Session titles and context size | the end of each session's transcript |
 | Token totals | `~/.claude/projects/**/*.jsonl`, read incrementally and cached in `~/Library/Application Support/Tally/` |
 | Plan limits | `api.anthropic.com/api/oauth/usage`, using the token Claude Code stores in the Keychain |
+| Usage limits | rules in Tally's preferences; the hook reads `~/Library/Application Support/Tally/blocked.tsv` |
 
 The token is used read-only. Tally never refreshes it, so it can't interfere
 with Claude Code's own sign-in, and it's sent only to `api.anthropic.com`.

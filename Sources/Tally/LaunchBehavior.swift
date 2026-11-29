@@ -48,3 +48,27 @@ enum ClaudeCodeHook {
         try data.write(to: settingsURL, options: .atomic)
     }
 }
+
+/// Edits the hooks in ~/.claude/settings.json, keeping everything else and
+/// a one-time backup of the original.
+enum ClaudeSettings {
+    static func update(_ change: (inout [String: Any]) -> Void) throws {
+        let url = ClaudeCodeHook.settingsURL
+        var settings: [String: Any] = [:]
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            settings = object
+        }
+        var hooks = settings["hooks"] as? [String: Any] ?? [:]
+        change(&hooks)
+        if hooks.isEmpty { settings.removeValue(forKey: "hooks") } else { settings["hooks"] = hooks }
+        let backup = url.appendingPathExtension("tally-backup")
+        if FileManager.default.fileExists(atPath: url.path), !FileManager.default.fileExists(atPath: backup.path) {
+            try FileManager.default.copyItem(at: url, to: backup)
+        }
+        let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        try data.write(to: url, options: .atomic)
+    }
+}

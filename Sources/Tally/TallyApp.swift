@@ -40,7 +40,8 @@ struct TallyApp: App {
                 .environment(model)
         }
         .windowResizability(.contentSize)
-        .defaultLaunchBehavior(.suppressed)
+        // `--show-settings` opens it at launch, for checking its layout.
+        .defaultLaunchBehavior(CommandLine.arguments.contains("--show-settings") ? .presented : .suppressed)
         .restorationBehavior(.disabled)
 
         // Shown automatically until setup is finished or skipped.
@@ -168,19 +169,47 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.followClaudeCode) private var followClaudeCode = false
     @State private var hookError: String?
     @AppStorage(SettingsKey.keepAwakeLidClosed) private var lidClosed = true
+    @AppStorage(SettingsKey.lockGlow) private var lockGlow = true
     @State private var lidSetUp = LidSleep.isSetUp
     @State private var lidError: String?
+
+    @AppStorage("settingsPage") private var selectedPage = SettingsPage.general
 
     private let thresholds = [200_000, 300_000, 400_000, 500_000, 600_000, 700_000, 800_000, 900_000]
 
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { page(general) }
-            Tab("Context", systemImage: "gauge.with.dots.needle.67percent") { page(context) }
-            Tab("Alerts", systemImage: "bell") { page(alerts) }
-            Tab("Keep Awake", systemImage: "cup.and.saucer") { page(keepAwake) }
+        // A plain row of tabs: a TabView's toolbar tabs collapse behind »
+        // in this window on macOS 27.
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(SettingsPage.allCases) { tab in
+                    Button {
+                        selectedPage = tab
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: tab.symbol).font(.title3).frame(height: 22)
+                            Text(tab.title).font(.caption)
+                        }
+                        .frame(width: 66, height: 50)
+                        .foregroundStyle(selectedPage == tab ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .background(selectedPage == tab ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 8))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selectedPage == tab ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 8)
+            Divider()
+            switch selectedPage {
+            case .general: page(general)
+            case .context: page(context)
+            case .alerts: page(alerts)
+            case .keepAwake: page(keepAwake)
+            case .limits: page(LimitsSettings())
+            }
         }
-        .frame(width: 460)
+        .frame(width: 540)
         .onChange(of: threshold) {
             if critical <= threshold { critical = thresholds.first { $0 > threshold } ?? threshold }
             model.refreshSessions()
@@ -245,6 +274,12 @@ struct SettingsView: View {
             Toggle("Keep Mac awake while Claude is working", isOn: $model.keepAwake)
             Toggle("Even with the lid closed", isOn: $lidClosed)
                 .disabled(!lidSetUp || !model.keepAwake)
+            Toggle(isOn: $lockGlow) {
+                Text("Glow around the screen while locked")
+                Text("A soft pulse at the screen edges while your Mac is locked. While Claude works on power, the display stays on so you can see it.")
+            }
+            .disabled(!model.keepAwake)
+            .onChange(of: lockGlow) { model.updateSleepAssertion() }
             LabeledContent("Lid-closed permission") {
                 if lidSetUp {
                     Button("Remove") {
@@ -337,6 +372,31 @@ private struct RunSetupButton: View {
         Button("Run Setup…") {
             openWindow(id: "setup")
             NSApp.activate()
+        }
+    }
+}
+
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, context, alerts, keepAwake, limits
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .context: "Context"
+        case .alerts: "Alerts"
+        case .keepAwake: "Keep Awake"
+        case .limits: "Limits"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .context: "gauge.with.dots.needle.67percent"
+        case .alerts: "bell"
+        case .keepAwake: "cup.and.saucer"
+        case .limits: "gauge.with.needle"
         }
     }
 }

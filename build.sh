@@ -15,6 +15,8 @@ codesign --force --sign - --timestamp=none "$APP"
 
 DEST="$HOME/Applications/Tally.app"
 pkill -x Tally || true
+# Tally stops its Remote Control servers on the way out; wait for it.
+for _ in {1..50}; do pgrep -x Tally >/dev/null || break; sleep 0.1; done
 mkdir -p "$HOME/Applications"
 rm -rf "$DEST"
 cp -R "$APP" "$DEST"

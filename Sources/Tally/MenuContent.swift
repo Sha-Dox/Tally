@@ -9,6 +9,7 @@ struct MenuContent: View {
         GlassEffectContainer(spacing: 12) {
             VStack(alignment: .leading, spacing: 14) {
                 Header()
+                BudgetBanner()
                 if !model.overThreshold.isEmpty { WarningBanner() }
                 if showPlan { PlanSection() }
                 SessionsSection()
@@ -122,7 +123,7 @@ private struct Footer: View {
 
 // MARK: - Sections
 
-private struct SectionCard<Content: View, Accessory: View>: View {
+struct SectionCard<Content: View, Accessory: View>: View {
     let title: String
     var contentPadding: CGFloat = 12
     @ViewBuilder var accessory: Accessory
