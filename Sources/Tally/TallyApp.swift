@@ -21,6 +21,15 @@ struct TallyApp: App {
                 exit(0)
             }
         }
+        // `Tally --demo --readme-shot dark|light` shows the menu over a
+        // backdrop for a README screenshot and prints the area to capture.
+        if let i = CommandLine.arguments.firstIndex(of: "--readme-shot"), i + 1 < CommandLine.arguments.count {
+            let dark = CommandLine.arguments[i + 1] == "dark"
+            let model = _model.wrappedValue
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                if CommandLine.arguments[i + 1] == "glow" { ReadmeShot.showGlow() } else { ReadmeShot.show(dark: dark, model: model) }
+            }
+        }
     }
 
     var body: some Scene {

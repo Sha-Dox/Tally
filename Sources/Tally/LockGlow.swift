@@ -116,7 +116,7 @@ final class LockGlow {
 
 /// The glow: a soft orange haze inside the screen edges whose opacity
 /// breathes. Core Animation runs the pulse, so it costs no CPU.
-private final class GlowView: NSView {
+final class GlowView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true

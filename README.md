@@ -7,6 +7,17 @@ Claude works, stops a project when it hits a usage limit you set, and lets you
 control sessions from the menu bar. Built with
 SwiftUI and Liquid Glass.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/menu-dark.png">
+    <img src="docs/menu-light.png" width="380" alt="Tally's menu: plan limits, a stopped project, and live sessions with their context size">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/usage-dark.png">
+    <img src="docs/usage-light.png" width="380" alt="Tally's usage section: a 7-day chart stacked by project with API-price costs">
+  </picture>
+</p>
+
 > Tally is an independent project. It isn't made by or affiliated with Anthropic.
 
 ## Install
@@ -65,6 +76,14 @@ you to confirm the first time you open it.
   or prompt is refused with the reason, until the period resets or you click
   **Resume**. This works through a `PreToolUse` and `UserPromptSubmit` hook
   in `~/.claude/settings.json`, installed only while you have a limit set.
+
+  <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/limits-dark.png">
+    <img src="docs/limits-light.png" width="440" alt="Settings → Limits with a daily spend limit that has stopped a project and a weekly plan limit">
+  </picture>
+  </p>
+
 - **Session controls** (for sessions running in the Rex terminal): go to the
   session, compact (waits until the session is idle), interrupt, or send it a
   message. Also: copy resume command, show transcript, end session.
@@ -79,6 +98,9 @@ you to confirm the first time you open it.
     soft orange glow pulses around the screen edges. While Claude is working
     on power, the display stays on so you can see it. It can be turned off in
     *Settings → Keep Awake*.
+
+    <p align="center"><img src="docs/glow.png" width="560" alt="A Mac lock screen showing the time, with a soft orange glow around the edges"></p>
+
 - **Startup:** open at login, and/or open and quit with Claude Code. The
   second adds a `SessionStart` hook to `~/.claude/settings.json` (a copy of the
   original is saved as `settings.json.tally-backup`), and Tally quits 30
@@ -114,6 +136,10 @@ Needs Xcode 26 or later.
 `release.sh` signs ad-hoc unless `SIGN_IDENTITY` is set. For downloads without
 Gatekeeper warnings, sign with a *Developer ID Application* identity and
 notarize the zip.
+
+The screenshots here use made-up data: `Tally --demo` shows sample
+sessions and projects instead of yours, and `--readme-shot dark|light|glow`
+puts the menu or the glow on screen to capture.
 
 To check layout without opening the menu,
 `Tally.app/Contents/MacOS/Tally --render-menu out.png` saves the menu as an

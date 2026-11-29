@@ -123,6 +123,10 @@ final class AppModel {
             SettingsKey.notifyNeedsYou: true,
             SettingsKey.showBadge: true,
         ])
+        if Demo.isOn {
+            Demo.load(into: self)
+            return
+        }
         Notifier.shared.configure(model: self)
         if CommandLine.arguments.contains("--glow-preview") {
             // After launch, once there are screens to cover.
@@ -261,12 +265,14 @@ final class AppModel {
     }
 
     func popoverOpened() {
+        guard !Demo.isOn else { return }
         unseenDone.removeAll()
         refreshSessions()
         Task { await refreshPlan(force: false) }
     }
 
     func refreshSessions() {
+        guard !Demo.isOn else { return }
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(at: ClaudePaths.sessions, includingPropertiesForKeys: nil)) ?? []
         var found: [LiveSession] = []
@@ -344,6 +350,7 @@ final class AppModel {
     }
 
     func refreshUsage() async {
+        guard !Demo.isOn else { return }
         guard !isScanning else { return }
         isScanning = true
         days = await scanner.scan()
@@ -355,6 +362,7 @@ final class AppModel {
     }
 
     func refreshPlan(force: Bool) async {
+        guard !Demo.isOn else { return }
         guard UserDefaults.standard.bool(forKey: SettingsKey.showPlan) || budgets.usesPlan else { return }
         if !force, let at = planFetchedAt, Date.now.timeIntervalSince(at) < 60 { return }
         planFetchedAt = .now

@@ -21,7 +21,7 @@ final class Budgets {
             rules = saved
         }
         // Keep the hook in step with the saved limits (e.g. after an update).
-        if !CommandLine.arguments.contains("--render-menu") { syncHook() }
+        if !CommandLine.arguments.contains("--render-menu"), !Demo.isOn { syncHook() }
     }
 
     var usesPlan: Bool { rules.contains { $0.enabled && ($0.sessionPercent != nil || $0.weeklyPercent != nil) } }
@@ -45,7 +45,14 @@ final class Budgets {
         evaluate(model)
     }
 
+    /// Sample limits for `--demo`: shown, never saved or enforced.
+    func loadDemo(_ demoRules: [BudgetRule], model: AppModel) {
+        rules = demoRules
+        evaluate(model)
+    }
+
     private func persist() {
+        guard !Demo.isOn else { return }
         if let data = try? JSONEncoder().encode(rules) { UserDefaults.standard.set(data, forKey: Self.key) }
         syncHook()
     }
@@ -103,6 +110,7 @@ final class Budgets {
         statuses = result
 
         let nowStopped = Set(stopped.map(\.id))
+        guard !Demo.isOn else { return }
         for status in stopped where !stoppedIDs.contains(status.id) {
             Notifier.shared.budgetStopped(status)
         }
