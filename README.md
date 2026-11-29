@@ -101,6 +101,13 @@ you to confirm the first time you open it.
 
     <p align="center"><img src="docs/glow.png" width="560" alt="A Mac lock screen showing the time, with a soft orange glow around the edges"></p>
 
+- **Updates:** Tally keeps itself up to date with
+  [Sparkle](https://sparkle-project.org). It checks once a day, downloads
+  updates in the background and installs them the next time it quits; the
+  menu offers a one-click restart in the meantime. *Check for Updates…* is in
+  the menu, and both automatic steps can be switched off in
+  *Settings → General*. Updates are signed (EdDSA) and verified before they
+  install.
 - **Startup:** open at login, and/or open and quit with Claude Code. The
   second adds a `SessionStart` hook to `~/.claude/settings.json` (a copy of the
   original is saved as `settings.json.tally-backup`), and Tally quits 30
@@ -130,8 +137,14 @@ Needs Xcode 26 or later.
 
 ```sh
 ./build.sh      # build, install to ~/Applications/Tally.app and launch
-./release.sh    # build a universal, signed build/Tally-<version>.zip
+./release.sh    # build a universal build/Tally-<version>.zip and a signed appcast.xml
 ```
+
+`bundle.sh` assembles the app and embeds Sparkle. `release.sh` signs the
+update feed with the EdDSA key in your keychain (created with Sparkle's
+`generate_keys --account tally`; its public half is `SUPublicEDKey` in
+`Info.plist`), taking release notes from `NOTES=<markdown file>`. Upload
+`appcast.xml` with the zips: the app reads it from the latest release.
 
 `release.sh` signs ad-hoc unless `SIGN_IDENTITY` is set. For downloads without
 Gatekeeper warnings, sign with a *Developer ID Application* identity and

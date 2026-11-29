@@ -35,6 +35,7 @@ final class AppModel {
 
     @ObservationIgnored private let scanner = UsageScanner()
     let budgets = Budgets()
+    let updates = Updates()
     /// Each transcript's main project, so a session sitting in home still
     /// shows the project it's working on.
     private var mainProjects: [String: String] = [:]
@@ -128,6 +129,15 @@ final class AppModel {
             return
         }
         Notifier.shared.configure(model: self)
+        if !CommandLine.arguments.contains("--render-menu") { updates.start() }
+        // Testing aids: `--check-for-updates` checks as if from the menu,
+        // `--check-in-background` as the daily check does.
+        if CommandLine.arguments.contains("--check-for-updates") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.updates.checkNow() }
+        }
+        if CommandLine.arguments.contains("--check-in-background") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.updates.checkInBackground() }
+        }
         if CommandLine.arguments.contains("--glow-preview") {
             // After launch, once there are screens to cover.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.lockGlow.preview() }
@@ -651,6 +661,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.add(UNNotificationRequest(identifier: "plan-\(limit.id)", content: content, trigger: nil))
     }
 
+    func updateAvailable(version: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Tally \(version) is available"
+        content.body = "Click to see what's new and update."
+        content.userInfo = ["update": version]
+        center.add(UNNotificationRequest(identifier: "update-\(version)", content: content, trigger: nil))
+    }
+
     func budgetStopped(_ status: BudgetStatus) {
         let content = UNMutableNotificationContent()
         content.title = "Stopped \(status.projectName)"
@@ -666,6 +684,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let action = response.actionIdentifier
+        if response.notification.request.content.userInfo["update"] != nil {
+            await MainActor.run { self.model?.updates.showWindow() }
+            return
+        }
         guard let id = response.notification.request.content.userInfo["session"] as? String else { return }
         await MainActor.run {
             guard let model = self.model, let session = model.session(withID: id) else { return }

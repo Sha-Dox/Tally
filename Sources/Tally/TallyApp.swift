@@ -356,6 +356,8 @@ struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
 
+        UpdateSettings()
+
         Section {
             LabeledContent("First-time setup") {
                 RunSetupButton()

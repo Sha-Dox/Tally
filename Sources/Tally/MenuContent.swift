@@ -9,6 +9,7 @@ struct MenuContent: View {
         GlassEffectContainer(spacing: 12) {
             VStack(alignment: .leading, spacing: 14) {
                 Header()
+                UpdateBanner()
                 BudgetBanner()
                 if !model.overThreshold.isEmpty { WarningBanner() }
                 if showPlan { PlanSection() }
@@ -110,8 +111,12 @@ private struct SettingsButton: View {
 }
 
 private struct Footer: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         HStack {
+            Button("Check for Updates…") { model.updates.checkNow() }
+                .disabled(!model.updates.canCheck)
             Spacer()
             Button("Quit Tally") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
