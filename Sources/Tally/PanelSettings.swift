@@ -1,10 +1,21 @@
 import SwiftUI
 
 struct PanelPreferences: DynamicProperty {
-    @AppStorage("panelHeight") var height = PanelHeight.standard
-    @AppStorage("panelSessionRows") var sessionRows = 3
-    @AppStorage("panelUsage") var usage = PanelUsage.summary
-    @AppStorage("panelContextBanner") var contextBanner = true
+    static let defaultHeight = PanelHeight.standard
+    static let defaultSessionRows = 3
+    static let defaultUsage = PanelUsage.summary
+
+    @AppStorage(SettingsKey.panelHeight) var height = Self.defaultHeight
+    @AppStorage(SettingsKey.panelSessionRows) var sessionRows = Self.defaultSessionRows
+    @AppStorage(SettingsKey.panelUsage) var usage = Self.defaultUsage
+    @AppStorage(SettingsKey.panelContextBanner) var contextBanner = true
+
+    func restoreDefaults() {
+        height = Self.defaultHeight
+        sessionRows = Self.defaultSessionRows
+        usage = Self.defaultUsage
+        contextBanner = true
+    }
 }
 
 enum PanelHeight: Int, CaseIterable, Identifiable {
@@ -61,10 +72,7 @@ struct PanelSettings: View {
 
         Section {
             Button("Restore Panel Defaults") {
-                panel.height = .standard
-                panel.sessionRows = 3
-                panel.usage = .summary
-                panel.contextBanner = true
+                panel.restoreDefaults()
                 showPlan = true
             }
         }

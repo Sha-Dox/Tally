@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct TallyApp: App {
+    @NSApplicationDelegateAdaptor(SettingsDock.self) private var settingsDock
     @State private var model = AppModel()
 
     init() {
@@ -47,6 +48,7 @@ struct TallyApp: App {
         Window("Tally Settings", id: "settings") {
             SettingsView()
                 .environment(model)
+                .background { SettingsDock.WindowProbe().frame(width: 0, height: 0) }
         }
         .windowResizability(.contentSize)
         // `--show-settings` opens it at launch, for checking its layout.
@@ -290,9 +292,6 @@ struct SettingsView: View {
             }
             .disabled(!model.keepAwake)
             .onChange(of: lockGlow) { model.updateSleepAssertion() }
-            LabeledContent("Screen glow") {
-                Button("Preview") { model.lockGlow.preview() }
-            }
             LabeledContent("Lid-closed permission") {
                 if lidSetUp {
                     Button("Remove") {

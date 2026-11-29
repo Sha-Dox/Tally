@@ -14,6 +14,11 @@ enum SettingsKey {
     static let showPlan = "showPlan"
     static let pinnedSessions = "pinnedSessions"
     static let sessionOrder = "sessionOrder"
+    static let sessionSort = "sessionSort"
+    static let panelHeight = "panelHeight"
+    static let panelSessionRows = "panelSessionRows"
+    static let panelUsage = "panelUsage"
+    static let panelContextBanner = "panelContextBanner"
     static let followClaudeCode = "followClaudeCode"
     static let keepAwake = "keepAwake"
     static let keepAwakeLidClosed = "keepAwakeLidClosed"
@@ -65,6 +70,17 @@ final class AppModel {
     /// Last seen status per session and when its current turn started.
     @ObservationIgnored private var lastStatus: [String: String] = [:]
     @ObservationIgnored private var busySince: [String: Date] = [:]
+    /// When each session last started or stopped working. It only changes
+    /// when a session goes from idle to working or back, so the automatic
+    /// sorts don't move rows on every reply.
+    @ObservationIgnored private var phaseSince: [String: Date] = [:]
+    /// While the pointer is over the session list, refreshes leave the rows
+    /// where they are, so a row doesn't move under a click.
+    @ObservationIgnored var holdsSessionOrder = false {
+        didSet { if oldValue, !holdsSessionOrder { withAnimation(.smooth) { sessions = orderedSessions(sessions) } } }
+    }
+    /// Plan readings per limit, for the pace at which each one is filling.
+    @ObservationIgnored private var planReadings: [String: (resetsAt: Date?, readings: [LimitPace.Reading])] = [:]
     /// Sessions that finished a turn since the menu was last opened.
     var unseenDone: Set<String> = []
 
@@ -338,8 +354,19 @@ final class AppModel {
             found.append(session)
         }
 
-        sessions = orderedSessions(found)
-        lastUpdated = .now
+        let now = Date.now
+        let liveIDs = Set(found.map(\.id))
+        phaseSince = phaseSince.filter { liveIDs.contains($0.key) }
+        for session in found {
+            if let previous = lastStatus[session.id], (previous == "busy" || previous == "waiting") != session.isActive {
+                phaseSince[session.id] = now
+            } else if phaseSince[session.id] == nil {
+                // First sighting: its latest reply is the best guess.
+                phaseSince[session.id] = session.context?.at ?? session.startedAt
+            }
+        }
+        sessions = holdsSessionOrder ? keepingOrder(found) : orderedSessions(found)
+        lastUpdated = now
         trackTurns()
         updateSleepAssertion()
         quitIfClaudeCodeStopped()
@@ -373,9 +400,36 @@ final class AppModel {
             plan = .unavailable("Couldn't reach Anthropic. Retrying shortly.")
             return
         }
+        if case .loaded(let limits) = result { record(limits) }
         plan = result
         checkPlanWarnings()
         budgets.evaluate(self)
+    }
+
+    private func record(_ limits: [PlanLimit]) {
+        let now = Date.now
+        for limit in limits {
+            guard let window = LimitPace.window(for: limit.id) else { continue }
+            var entry = planReadings[limit.id] ?? (limit.resetsAt, [])
+            // A new window starts over.
+            let sameWindow = switch (entry.resetsAt, limit.resetsAt) {
+            case let (old?, new?): abs(old.timeIntervalSince(new)) <= 600
+            case (nil, nil): true
+            default: false
+            }
+            if !sameWindow { entry.readings = [] }
+            entry.resetsAt = limit.resetsAt
+            entry.readings.append(.init(at: now, percent: limit.percent))
+            entry.readings.removeAll { now.timeIntervalSince($0.at) > LimitPace.lookback(for: window) }
+            planReadings[limit.id] = entry
+        }
+    }
+
+    /// How fast a plan limit is filling, and when it fills if that's before it resets.
+    func pace(for limit: PlanLimit, now: Date = .now) -> LimitPace? {
+        guard let window = LimitPace.window(for: limit.id) else { return nil }
+        return LimitPace(percent: limit.percent, resetsAt: limit.resetsAt, window: window,
+                         readings: planReadings[limit.id]?.readings ?? [], now: now)
     }
 
     /// With "Open and quit with Claude Code" on, quit once the last session
@@ -536,21 +590,104 @@ final class AppModel {
 
     // MARK: Session order
 
+    /// Demo mode keeps its manual order in memory instead of in your settings.
+    @ObservationIgnored private var demoSessionOrder: [String] = []
+
     private var sessionOrder: [String] {
-        UserDefaults.standard.stringArray(forKey: SettingsKey.sessionOrder) ?? []
+        get { Demo.isOn ? demoSessionOrder : UserDefaults.standard.stringArray(forKey: SettingsKey.sessionOrder) ?? [] }
+        set { if Demo.isOn { demoSessionOrder = newValue } else { UserDefaults.standard.set(newValue, forKey: SettingsKey.sessionOrder) } }
     }
 
+    enum SessionSort: String, CaseIterable {
+        case smart, recent, alphabetic, manual
+
+        var title: String {
+            switch self {
+            case .smart: "Smart"
+            case .recent: "Recently Working"
+            case .alphabetic: "Alphabetic"
+            case .manual: "Manual"
+            }
+        }
+
+        static func saved(in defaults: UserDefaults) -> Self {
+            let raw = defaults.string(forKey: SettingsKey.sessionSort)
+            if let raw, let sort = Self(rawValue: raw) { return sort }
+            if raw == "project" { return .alphabetic }
+            if raw == nil, !(defaults.stringArray(forKey: SettingsKey.sessionOrder) ?? []).isEmpty { return .manual }
+            return .smart
+        }
+    }
+
+    private(set) var sessionSort = SessionSort.saved(in: .standard)
+
+    func setSessionSort(_ sort: SessionSort) {
+        withAnimation(.smooth) {
+            // The first time, Manual starts from the order on screen.
+            if sort == .manual, sessionSort != .manual {
+                let unpinned = sessions.filter { !isPinned($0) }.map(\.id)
+                if !unpinned.contains(where: Set(sessionOrder).contains) { saveManualOrder(unpinned) }
+            }
+            saveSort(sort)
+            sessions = orderedSessions(sessions)
+        }
+    }
+
+    private func saveSort(_ sort: SessionSort) {
+        sessionSort = sort
+        if !Demo.isOn { UserDefaults.standard.set(sort.rawValue, forKey: SettingsKey.sessionSort) }
+    }
+
+    /// Smart: needs you, then working, then idle. Recently Working: working
+    /// sessions by when their turn started, then idle ones by when they
+    /// stopped. Both only move a row when a session starts or stops working,
+    /// never on an ordinary reply. Pinned sessions always come first.
     private func orderedSessions(_ sessions: [LiveSession]) -> [LiveSession] {
         let pins = pinned
         let order = sessionOrder
-        return sessions.sorted { a, b in
-            let lhs = pins.firstIndex(of: a.id).map { (0, $0) }
-                ?? order.firstIndex(of: a.id).map { (1, $0) } ?? (2, 0)
-            let rhs = pins.firstIndex(of: b.id).map { (0, $0) }
-                ?? order.firstIndex(of: b.id).map { (1, $0) } ?? (2, 0)
-            if lhs != rhs { return lhs < rhs }
-            return (a.startedAt, a.pid) < (b.startedAt, b.pid)
+        let projectNames = sessionSort == .alphabetic
+            ? Dictionary(sessions.map { ($0.id, $0.projectName) }, uniquingKeysWith: { first, _ in first }) : [:]
+        func since(_ session: LiveSession) -> Date {
+            phaseSince[session.id] ?? session.context?.at ?? session.startedAt
         }
+        func group(_ session: LiveSession) -> Int {
+            switch sessionSort {
+            case .smart: session.isWaiting ? 0 : session.isBusy ? 1 : 2
+            case .recent: session.isActive ? 0 : 1
+            case .alphabetic, .manual: 0
+            }
+        }
+        return sessions.sorted { a, b in
+            let lhsPin = pins.firstIndex(of: a.id) ?? Int.max
+            let rhsPin = pins.firstIndex(of: b.id) ?? Int.max
+            if lhsPin != rhsPin { return lhsPin < rhsPin }
+            if group(a) != group(b) { return group(a) < group(b) }
+            switch sessionSort {
+            case .smart:
+                // Waiting and working sessions keep a fixed order; idle ones
+                // show the most recently finished first.
+                if !a.isActive, since(a) != since(b) { return since(a) > since(b) }
+            case .recent:
+                if since(a) != since(b) { return since(a) > since(b) }
+            case .alphabetic:
+                let project = (projectNames[a.id] ?? "").localizedStandardCompare(projectNames[b.id] ?? "")
+                if project != .orderedSame { return project == .orderedAscending }
+                let title = a.name.localizedStandardCompare(b.name)
+                if title != .orderedSame { return title == .orderedAscending }
+            case .manual:
+                let lhs = order.firstIndex(of: a.id) ?? Int.max
+                let rhs = order.firstIndex(of: b.id) ?? Int.max
+                if lhs != rhs { return lhs < rhs }
+            }
+            return (a.startedAt, a.pid, a.id) < (b.startedAt, b.pid, b.id)
+        }
+    }
+
+    /// The rows as they are now, with new sessions sorted in at the end.
+    private func keepingOrder(_ found: [LiveSession]) -> [LiveSession] {
+        let position = Dictionary(sessions.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = found.filter { position[$0.id] != nil }.sorted { position[$0.id]! < position[$1.id]! }
+        return known + orderedSessions(found.filter { position[$0.id] == nil })
     }
 
     enum SessionMove: Int, CaseIterable {
@@ -570,17 +707,69 @@ final class AppModel {
         moveIndices(session, direction) != nil
     }
 
+    /// Moving an unpinned session by hand switches to Manual, starting from
+    /// the order on screen. Pinned sessions keep their own order in any sort.
     func move(_ session: LiveSession, _ direction: SessionMove) {
         guard let (from, to) = moveIndices(session, direction) else { return }
-        let movingPin = isPinned(session)
-        let pins = Set(pinned)
+        if sessionSort != .manual, !isPinned(session) {
+            saveManualOrder(sessions.filter { !isPinned($0) }.map(\.id))
+            saveSort(.manual)
+        }
+        reorderSession(from: from, to: to)
+    }
+
+    func canDropSession(_ id: String, onto target: LiveSession) -> Bool {
+        dropIndices(id, onto: target) != nil
+    }
+
+    func dropSession(_ id: String, onto target: LiveSession) -> Bool {
+        guard let (from, to) = dropIndices(id, onto: target) else { return false }
+        reorderSession(from: from, to: to)
+        return true
+    }
+
+    private func dropIndices(_ id: String, onto target: LiveSession) -> (Int, Int)? {
+        guard sessionSort == .manual, id != target.id,
+              let from = sessions.firstIndex(where: { $0.id == id }),
+              let to = sessions.firstIndex(where: { $0.id == target.id }),
+              isPinned(sessions[from]) == isPinned(sessions[to]) else { return nil }
+        return (from, to)
+    }
+
+    private func reorderSession(from: Int, to: Int) {
+        let movingPin = isPinned(sessions[from])
         var reordered = sessions
-        reordered.swapAt(from, to)
-        if !Demo.isOn {
-            let ids = reordered.map(\.id).filter { pins.contains($0) == movingPin }
-            UserDefaults.standard.set(ids, forKey: movingPin ? SettingsKey.pinnedSessions : SettingsKey.sessionOrder)
+        reordered.insert(reordered.remove(at: from), at: to)
+        let group = reordered.filter { isPinned($0) == movingPin }.map(\.id)
+        if movingPin {
+            if !Demo.isOn { UserDefaults.standard.set(Self.merge(group, into: pinned), forKey: SettingsKey.pinnedSessions) }
+        } else {
+            saveManualOrder(group)
         }
         withAnimation(.smooth) { sessions = reordered }
+    }
+
+    private func saveManualOrder(_ live: [String]) {
+        sessionOrder = Self.merge(live, into: sessionOrder)
+    }
+
+    /// Puts the running sessions, in their new order, into the places they
+    /// held in the saved order. Sessions that aren't running keep their place
+    /// for when they come back; the oldest of those go past 200 entries.
+    static func merge(_ live: [String], into saved: [String]) -> [String] {
+        let running = Set(live)
+        var next = live.makeIterator()
+        var merged = saved.compactMap { running.contains($0) ? next.next() : $0 }
+        while let id = next.next() { merged.append(id) }
+        var excess = merged.count - 200
+        if excess > 0 {
+            merged.removeAll { id in
+                guard excess > 0, !running.contains(id) else { return false }
+                excess -= 1
+                return true
+            }
+        }
+        return merged
     }
 
     var pinned: [String] {
@@ -596,7 +785,11 @@ final class AppModel {
         let live = Set(sessions.map(\.id))
         pins.removeAll { !live.contains($0) }
         UserDefaults.standard.set(pins, forKey: SettingsKey.pinnedSessions)
-        withAnimation(.smooth) { refreshSessions() }
+        withAnimation(.smooth) {
+            refreshSessions()
+            // A pin moves its row even while the list is holding still.
+            sessions = orderedSessions(sessions)
+        }
     }
 
     func resumeCommand(for session: LiveSession) -> String {
