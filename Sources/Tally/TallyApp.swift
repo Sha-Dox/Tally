@@ -129,7 +129,7 @@ struct MenuBarLabel: View {
 
     private var symbol: String {
         if warning { return "exclamationmark.triangle.fill" }
-        let percent = model.sessionLimit?.percent ?? 0
+        let percent = (model.sessionLimit ?? model.highestLimit)?.percent ?? 0
         switch percent {
         case ..<20: return "gauge.with.dots.needle.0percent"
         case ..<45: return "gauge.with.dots.needle.33percent"
@@ -142,9 +142,12 @@ struct MenuBarLabel: View {
     private var text: String? {
         switch MenuBarStyle(rawValue: style) ?? .percent {
         case .percent:
+            // Without plan limits, today's spend at API prices.
+            if case .noLimits = model.plan { return Format.cost(model.totals(onDay: .now).cost) }
             let parts = [("5h", model.sessionLimit), ("7d", model.weeklyLimit)].compactMap { label, limit in
                 limit.map { "\(label) \(Int($0.percent.rounded()))%" }
             }
+            if parts.isEmpty, let limit = model.highestLimit { return "\(Int(limit.percent.rounded()))%" }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         case .context:
             return model.sessions.compactMap(\.context?.tokens).max().map(Format.tokens)
@@ -157,6 +160,7 @@ struct MenuBarLabel: View {
         var parts = ["Claude Code usage"]
         if let limit = model.sessionLimit { parts.append("\(Int(limit.percent)) percent of 5-hour limit") }
         if let limit = model.weeklyLimit { parts.append("\(Int(limit.percent)) percent of weekly limit") }
+        if case .noLimits = model.plan { parts.append("\(Format.cost(model.totals(onDay: .now).cost)) spent today") }
         if warning { parts.append("\(model.overThreshold.count) sessions over the context threshold") }
         if badge { parts.append("a session needs your attention") }
         return parts.joined(separator: ", ")
@@ -322,8 +326,13 @@ struct SettingsView: View {
             }
         }
 
-        Section("Plan") {
+        Section {
             Toggle("Show plan limits", isOn: $showPlan)
+        } header: {
+            Text("Plan")
+        } footer: {
+            Text("On an API key, Amazon Bedrock, Google Vertex AI or a plan without limits, Tally shows your spend at API prices instead.")
+                .foregroundStyle(.secondary)
         }
 
         Section {

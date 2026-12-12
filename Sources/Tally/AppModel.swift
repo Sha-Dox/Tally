@@ -177,6 +177,27 @@ final class AppModel {
         return nil
     }
 
+    /// The fullest plan limit, for the menu bar gauge.
+    var highestLimit: PlanLimit? {
+        if case .loaded(let limits) = plan { return limits.max { $0.percent < $1.percent } }
+        return nil
+    }
+
+    /// Claude Code runs on an API key or a cloud provider, so the costs at
+    /// API prices are roughly what's billed.
+    var billedPerToken: Bool {
+        if case .noLimits(.perToken) = plan { return true }
+        return false
+    }
+
+    /// Cost at API prices from the start of `date`'s day through today.
+    func cost(since date: Date) -> Double {
+        let first = dayKey(date)
+        return days.filter { $0.key >= first }.values.reduce(0) { sum, projects in
+            sum + projects.values.reduce(0) { $0 + $1.cost }
+        }
+    }
+
     func totals(onDay date: Date) -> TokenTotals {
         var t = TokenTotals()
         for (_, v) in days[dayKey(date)] ?? [:] { t.add(v) }
@@ -592,7 +613,7 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .percent: "Plan usage (5h · 7d)"
+        case .percent: "Plan usage, or spend without limits"
         case .context: "Largest context"
         case .icon: "Icon only"
         }

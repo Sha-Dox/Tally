@@ -28,10 +28,13 @@ enum Demo {
             session(4, "Profile slow report queries", "atlas-api", "busy", 612_000, "claude-fable-5-1", minutesAgo: 75),
             session(5, "Write the 2.0 release notes", "docs-site", "idle", 38_000, "claude-haiku-5-5", minutesAgo: 9),
         ]
-        model.plan = .loaded([
+        // `--demo --no-limits`: as if on an API key.
+        if CommandLine.arguments.contains("--no-limits") {
+            model.plan = .noLimits(.perToken("an API key"))
+        } else { model.plan = .loaded([
             PlanLimit(id: "five_hour", title: "Current session", percent: 42, resetsAt: now.addingTimeInterval(2 * 3600 + 13 * 60)),
             PlanLimit(id: "seven_day", title: "Weekly · all models", percent: 18, resetsAt: now.addingTimeInterval(4 * 86400 + 5 * 3600)),
-        ])
+        ]) }
 
         // A week of usage: (project, tokens in millions per day, oldest first).
         let usage: [(String, [Double])] = [

@@ -49,8 +49,13 @@ private struct RuleEditor: View {
     var body: some View {
         Section {
             Toggle("On", isOn: binding(\.enabled))
-            LimitField(title: "5-hour plan usage", value: binding(\.sessionPercent), unit: .percent, suggested: 80)
-            LimitField(title: "Weekly plan usage", value: binding(\.weeklyPercent), unit: .percent, suggested: 80)
+            // Plan limits only when there are some (or one is already set).
+            if hasPlanLimits || current.sessionPercent != nil {
+                LimitField(title: "5-hour plan usage", value: binding(\.sessionPercent), unit: .percent, suggested: 80)
+            }
+            if hasPlanLimits || current.weeklyPercent != nil {
+                LimitField(title: "Weekly plan usage", value: binding(\.weeklyPercent), unit: .percent, suggested: 80)
+            }
             LimitField(title: "Spend today", value: binding(\.dailyCost), unit: .dollars, suggested: 10)
             LimitField(title: "Spend this week", value: binding(\.weeklyCost), unit: .dollars, suggested: 50)
             if let status {
@@ -83,6 +88,13 @@ private struct RuleEditor: View {
                 .font(.caption)
             }
         }
+    }
+
+    private var current: BudgetRule { model.budgets.rules.first { $0.id == rule.id } ?? rule }
+
+    private var hasPlanLimits: Bool {
+        if case .noLimits = model.plan { return false }
+        return true
     }
 
     private func binding<T>(_ key: WritableKeyPath<BudgetRule, T>) -> Binding<T> {

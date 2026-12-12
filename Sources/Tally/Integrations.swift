@@ -113,6 +113,8 @@ enum Rex {
 /// Plan limits from the endpoint Claude Code's /usage screen reads. The OAuth
 /// token is borrowed read-only from Claude Code's Keychain item; Tally never
 /// refreshes it, so it can't interfere with Claude Code's own sign-in.
+/// People on an API key or a cloud provider have no plan limits, so they get
+/// `.noLimits` and Tally shows spend instead.
 enum PlanUsageClient {
     private struct Credentials: Decodable {
         struct OAuth: Decodable { var accessToken: String; var expiresAt: Double? }
@@ -121,20 +123,25 @@ enum PlanUsageClient {
 
     private struct Response: Decodable {
         struct Window: Decodable { var utilization: Double?; var resets_at: String? }
+        struct Extra: Decodable { var is_enabled: Bool?; var utilization: Double? }
         var five_hour: Window?
         var seven_day: Window?
         var seven_day_opus: Window?
         var seven_day_sonnet: Window?
+        var extra_usage: Extra?
     }
 
     /// Returns nil for transient failures (network, server errors) so callers
     /// can keep showing the last good numbers.
     static func fetch() async -> PlanState? {
+        if let billing = ClaudeBilling.perTokenFromSettings() { return .noLimits(.perToken(billing)) }
+
         let keychain = await Processes.run("/usr/bin/security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
         guard keychain.status == 0,
               let creds = try? JSONDecoder().decode(Credentials.self, from: Data(keychain.output.utf8)),
               let oauth = creds.claudeAiOauth else {
-            return .unavailable("Sign in to Claude Code to see plan limits.")
+            // No Claude plan sign-in: Claude Code runs on an API key.
+            return .noLimits(.perToken("an API key"))
         }
         if let expiry = oauth.expiresAt, Date(timeIntervalSince1970: expiry / 1000) < .now {
             return .unavailable("Sign-in expired. Use Claude Code once to refresh it.")
@@ -157,15 +164,51 @@ enum PlanUsageClient {
                 guard let w, let u = w.utilization else { return nil }
                 return PlanLimit(id: id, title: title, percent: u, resetsAt: w.resets_at.flatMap { iso.date(from: $0) })
             }
-            let limits = [
+            var limits = [
                 limit("five_hour", "Current session", r.five_hour),
                 limit("seven_day", "Weekly · all models", r.seven_day),
                 limit("seven_day_opus", "Weekly · Opus", r.seven_day_opus),
                 limit("seven_day_sonnet", "Weekly · Sonnet", r.seven_day_sonnet),
             ].compactMap { $0 }
-            return limits.isEmpty ? .unavailable("No plan limits reported.") : .loaded(limits)
+            // Usage-billed plans can have a monthly cap instead of the windows.
+            if let extra = r.extra_usage, extra.is_enabled == true, let u = extra.utilization {
+                limits.append(PlanLimit(id: "extra_usage", title: "Extra usage · this month", percent: u, resetsAt: nil))
+            }
+            return limits.isEmpty ? .noLimits(.unlimitedPlan) : .loaded(limits)
         } catch {
             return nil
         }
+    }
+}
+
+/// Whether Claude Code's settings point it at per-token billing: a cloud
+/// provider or an API key, which take over from a Claude plan sign-in.
+enum ClaudeBilling {
+    static func perTokenFromSettings() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let files = [
+            URL(filePath: "/Library/Application Support/ClaudeCode/managed-settings.json"),
+            home.appending(path: ".claude/settings.json"),
+            home.appending(path: ".claude/settings.local.json"),
+        ]
+        var env: [String: String] = [:]
+        var apiKeyHelper = false
+        for url in files {
+            guard let data = try? Data(contentsOf: url),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            if let e = json["env"] as? [String: Any] {
+                for (k, v) in e { env[k] = "\(v)" }
+            }
+            if let helper = json["apiKeyHelper"] as? String, !helper.isEmpty { apiKeyHelper = true }
+        }
+        func on(_ key: String) -> Bool {
+            guard let v = env[key]?.lowercased() else { return false }
+            return !["", "0", "false", "no"].contains(v)
+        }
+        if on("CLAUDE_CODE_USE_BEDROCK") { return "Amazon Bedrock" }
+        if on("CLAUDE_CODE_USE_VERTEX") { return "Google Vertex AI" }
+        if on("CLAUDE_CODE_USE_FOUNDRY") { return "Microsoft Foundry" }
+        if apiKeyHelper || !(env["ANTHROPIC_API_KEY"] ?? "").isEmpty { return "an API key" }
+        return nil
     }
 }

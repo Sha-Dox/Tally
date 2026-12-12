@@ -164,7 +164,16 @@ struct PlanLimit: Identifiable, Hashable {
 enum PlanState: Equatable {
     case loading
     case loaded([PlanLimit])
+    /// No 5-hour or weekly limits to show, so Tally shows spend instead.
+    case noLimits(NoLimits)
     case unavailable(String)
+}
+
+enum NoLimits: Equatable {
+    /// Billed per token: an API key or a cloud provider, named here.
+    case perToken(String)
+    /// Signed in to a Claude plan that reports no usage limits.
+    case unlimitedPlan
 }
 
 enum Format {

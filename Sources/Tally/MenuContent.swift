@@ -173,7 +173,7 @@ private struct WarningBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(over.count == 1 ? "\(over[0].projectName) is over \(Format.tokens(model.threshold))" : "\(over.count) sessions are over \(Format.tokens(model.threshold))")
                     .font(.callout.weight(.semibold))
-                Text("Compact to keep replies fast and limits intact.")
+                Text(model.billedPerToken ? "Compact to keep replies fast and costs down." : "Compact to keep replies fast and limits intact.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -194,6 +194,14 @@ private struct PlanSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if case .noLimits(let why) = model.plan {
+            SpendSection(why: why)
+        } else {
+            limits
+        }
+    }
+
+    private var limits: some View {
         SectionCard("Plan Limits") {
             switch model.plan {
             case .loading:
@@ -209,7 +217,44 @@ private struct PlanSection: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(limits) { LimitRow(limit: $0) }
                 }
+            case .noLimits:
+                EmptyView()
             }
+        }
+    }
+}
+
+/// In place of plan limits when there are none: spend at API prices, which
+/// is roughly the bill on an API key or a cloud provider.
+private struct SpendSection: View {
+    @Environment(AppModel.self) private var model
+    let why: NoLimits
+
+    var body: some View {
+        let cal = Calendar.current
+        let week = cal.date(byAdding: .day, value: -6, to: .now) ?? .now
+        let month = cal.dateInterval(of: .month, for: .now)?.start ?? .now
+        SectionCard("Spend") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 22) {
+                    Stat(value: Format.cost(model.totals(onDay: .now).cost), label: "today")
+                    Stat(value: Format.cost(model.cost(since: week)), label: "last 7 days")
+                    Stat(value: Format.cost(model.cost(since: month)), label: "this month")
+                }
+                Label(note, systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var note: String {
+        switch why {
+        case .perToken(let source):
+            "Claude Code runs on \(source), so there are no 5-hour or weekly limits. Estimated from your transcripts at Anthropic API prices."
+        case .unlimitedPlan:
+            "Your plan reports no 5-hour or weekly limits. Costs are at API prices; your plan isn't billed per token."
         }
     }
 }
@@ -371,7 +416,9 @@ private struct TodaySection: View {
                         Spacer()
                         Text("\(Format.cost(today.cost)) at API prices")
                             .monospacedDigit()
-                            .help("What today's tokens would cost on the Anthropic API. Your plan isn't billed per token.")
+                            .help(model.billedPerToken
+                                  ? "Today's tokens at Anthropic API prices."
+                                  : "What today's tokens would cost on the Anthropic API. Your plan isn't billed per token.")
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -391,7 +438,9 @@ private struct TodaySection: View {
                             legendRow(p, color: color(for: p.path, in: week.series))
                         }
                     }
-                    Text("Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
+                    Text(model.billedPerToken
+                         ? "Costs are estimated at Anthropic API prices."
+                         : "Costs are what the same usage would cost at Anthropic API prices. Your plan isn't billed per token.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
