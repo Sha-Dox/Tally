@@ -49,11 +49,20 @@ you to confirm the first time you open it.
   The gauge turns into ⚠️ when a session is over the context warning level, and
   a dot appears when a session needs you or has finished.
 - **Plan limits:** current session and weekly use with reset times, the same
-  numbers Claude Code's `/usage` shows.
+  numbers Claude Code's `/usage` shows. Each limit shows its pace: 1× reaches
+  100% right at the reset, 2× fills it in half the time. When the current
+  pace would fill a limit before it resets, Tally shows roughly when.
 - **Live sessions:** each running session with its title, project, status,
   model and context size. The bar shifts gradually from green through orange
-  (400K by default) to red (600K by default). Pin sessions to the top; the
-  order never jumps around.
+  (400K by default) to red (600K by default). Sort by Smart (needs attention
+  first, then working), Recently Working, Alphabetic, or Manual. Rows only
+  move when a session starts or stops working, and never while the pointer is
+  over the list. In Manual, drag a session by its title. Move Up / Move Down in
+  a session's More menu works in any sort and switches to Manual. Pinned
+  sessions stay above unpinned sessions.
+- **Panel layout** (*Settings → Panel*): choose a maximum height, how many
+  sessions appear initially, and which sections to show. The panel scrolls
+  when it reaches its height limit.
 - **Alerts** (each can be switched off in *Settings → Alerts*):
   - **Done:** a notification when a session finishes a turn of 30 seconds or
     more.

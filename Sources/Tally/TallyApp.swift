@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct TallyApp: App {
+    @NSApplicationDelegateAdaptor(SettingsDock.self) private var settingsDock
     @State private var model = AppModel()
 
     init() {
@@ -12,7 +13,7 @@ struct TallyApp: App {
             let path = CommandLine.arguments[i + 1]
             let model = _model.wrappedValue
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-                let renderer = ImageRenderer(content: MenuContent().environment(model).background(Color(white: 0.16)).environment(\.colorScheme, .dark))
+                let renderer = ImageRenderer(content: MenuContent(rendersSnapshot: true).environment(model).background(Color(white: 0.16)).environment(\.colorScheme, .dark))
                 renderer.scale = 2
                 if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
                    let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
@@ -47,6 +48,7 @@ struct TallyApp: App {
         Window("Tally Settings", id: "settings") {
             SettingsView()
                 .environment(model)
+                .background { SettingsDock.WindowProbe().frame(width: 0, height: 0) }
         }
         .windowResizability(.contentSize)
         // `--show-settings` opens it at launch, for checking its layout.
@@ -216,6 +218,7 @@ struct SettingsView: View {
             Divider()
             switch selectedPage {
             case .general: page(general)
+            case .panel: page(PanelSettings())
             case .context: page(context)
             case .alerts: page(alerts)
             case .keepAwake: page(keepAwake)
@@ -327,15 +330,6 @@ struct SettingsView: View {
         }
 
         Section {
-            Toggle("Show plan limits", isOn: $showPlan)
-        } header: {
-            Text("Plan")
-        } footer: {
-            Text("On an API key, Amazon Bedrock, Google Vertex AI or a plan without limits, Tally shows your spend at API prices instead.")
-                .foregroundStyle(.secondary)
-        }
-
-        Section {
             Toggle("Open at login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, enabled in
                     do {
@@ -397,12 +391,13 @@ private struct RunSetupButton: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, context, alerts, keepAwake, limits
+    case general, panel, context, alerts, keepAwake, limits
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
+        case .panel: "Panel"
         case .context: "Context"
         case .alerts: "Alerts"
         case .keepAwake: "Keep Awake"
@@ -413,6 +408,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .panel: "rectangle.topthird.inset.filled"
         case .context: "gauge.with.dots.needle.67percent"
         case .alerts: "bell"
         case .keepAwake: "cup.and.saucer"
