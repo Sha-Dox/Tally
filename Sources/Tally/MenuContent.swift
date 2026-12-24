@@ -10,6 +10,7 @@ struct MenuContent: View {
     @State private var headerHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
     @State private var screenHeight: CGFloat?
+    @State private var isVisible = true
 
     private var heightLimit: CGFloat {
         min(CGFloat(panel.height.rawValue), screenHeight ?? .infinity)
@@ -92,6 +93,8 @@ struct MenuContent: View {
         }
         .animation(.smooth, value: model.toast)
         .animation(.smooth, value: model.overThreshold.map(\.id))
+        .environment(\.panelVisible, isVisible)
+        .background { WindowVisibilityProbe { isVisible = $0 }.frame(width: 0, height: 0) }
         .onAppear {
             let pointer = NSEvent.mouseLocation
             let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
@@ -105,6 +108,7 @@ struct MenuContent: View {
 
 private struct Header: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.panelVisible) private var panelVisible
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -123,7 +127,7 @@ private struct Header: View {
             } label: {
                 Image(systemName: model.keepAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
                     .foregroundStyle(model.keepAwake ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-                    .symbolEffect(.pulse, isActive: model.isPreventingSleep)
+                    .symbolEffect(.pulse, isActive: panelVisible && model.isPreventingSleep)
                     .contentTransition(.symbolEffect(.replace))
             }
             .help(model.keepAwake ? "Keep awake is on: your Mac won't sleep while Claude is working" : "Keep your Mac awake while Claude is working")
@@ -133,7 +137,7 @@ private struct Header: View {
                 model.refreshAll()
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .symbolEffect(.rotate, isActive: model.isScanning)
+                    .symbolEffect(.rotate, isActive: panelVisible && model.isScanning)
             }
             .help("Refresh")
             .accessibilityLabel("Refresh")

@@ -231,11 +231,12 @@ private struct SessionTitleDrag: ViewModifier {
 
 private struct SessionStatusMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelVisible) private var panelVisible
     let status: String
 
     var body: some View {
         Group {
-            if status == "busy" && !reduceMotion {
+            if status == "busy" && !reduceMotion && panelVisible {
                 dot.phaseAnimator([false, true]) { dot, dimmed in
                     dot.opacity(dimmed ? 0.45 : 1)
                 } animation: { _ in
