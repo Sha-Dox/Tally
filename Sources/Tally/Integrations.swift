@@ -158,11 +158,9 @@ enum PlanUsageClient {
             if code == 401 || code == 403 { return .unavailable("Sign-in expired. Use Claude Code once to refresh it.") }
             guard code == 200 else { return nil }
             let r = try JSONDecoder().decode(Response.self, from: data)
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             func limit(_ id: String, _ title: String, _ w: Response.Window?) -> PlanLimit? {
                 guard let w, let u = w.utilization else { return nil }
-                return PlanLimit(id: id, title: title, percent: u, resetsAt: w.resets_at.flatMap { iso.date(from: $0) })
+                return PlanLimit(id: id, title: title, percent: u, resetsAt: Timestamps.parse(w.resets_at))
             }
             var limits = [
                 limit("five_hour", "Current session", r.five_hour),

@@ -74,7 +74,9 @@ private struct TranscriptLine: Decodable {
     }
 }
 
-private enum Timestamps {
+/// ISO 8601 dates, with or without fractional seconds: the usage endpoint has
+/// sent both.
+enum Timestamps {
     nonisolated(unsafe) static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
