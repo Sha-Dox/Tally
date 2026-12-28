@@ -325,13 +325,24 @@ final class AppModel {
         let files = (try? fm.contentsOfDirectory(at: ClaudePaths.sessions, includingPropertiesForKeys: nil)) ?? []
         var found: [LiveSession] = []
 
+        // A session resumed while an older Claude Code still has it open, say
+        // one suspended with Ctrl-Z, has a file for each. They'd take turns
+        // setting its status and alert on every refresh, so the latest one wins.
+        var live: [(id: String, pid: Int, raw: [String: Any])] = []
         for file in files where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file),
                   let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let pid = raw["pid"] as? Int, let id = raw["sessionId"] as? String,
                   (raw["kind"] as? String ?? "interactive") == "interactive",
                   Processes.isAlive(Int32(pid)) else { continue }
+            if let i = live.firstIndex(where: { $0.id == id }) {
+                if Self.lastChange(raw) > Self.lastChange(live[i].raw) { live[i] = (id, pid, raw) }
+            } else {
+                live.append((id, pid, raw))
+            }
+        }
 
+        for (id, pid, raw) in live {
             let cwd = raw["cwd"] as? String ?? NSHomeDirectory()
             // "derived" names (e.g. "mert-36") are placeholders; prefer a real title.
             let userNamed = raw["nameSource"] as? String == "user"
@@ -396,6 +407,11 @@ final class AppModel {
             compact(session)
         }
         checkContextWarnings()
+    }
+
+    /// When a session file last changed, in milliseconds.
+    private static func lastChange(_ raw: [String: Any]) -> Double {
+        max(raw["updatedAt"] as? Double ?? 0, raw["startedAt"] as? Double ?? 0)
     }
 
     func refreshUsage() async {
